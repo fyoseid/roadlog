@@ -21,6 +21,7 @@ function fail(code, message, cause) {
 
 function convertRoute(raw, index) {
   if (!Array.isArray(raw.geometry?.coordinates) || raw.geometry.coordinates.length < 2 ||
+      !raw.geometry.coordinates.every(validPoint) ||
       !Number.isFinite(raw.distance) || !Number.isFinite(raw.duration))
     throw fail('bad_response', 'Routing provider returned an invalid route');
   const geometry = raw.geometry.coordinates.map(([lon, lat]) => [lat, lon]);
@@ -50,7 +51,10 @@ function convertRoute(raw, index) {
     });
   }
   const b = raw.bounds;
-  const bounds = Array.isArray(b) && b.length === 4 ? [[b[1], b[0]], [b[3], b[2]]] : null;
+  const bounds = Array.isArray(b) && b.length === 4 ? [[b[1], b[0]], [b[3], b[2]]] : [
+    [Math.min(...geometry.map(p => p[0])), Math.min(...geometry.map(p => p[1]))],
+    [Math.max(...geometry.map(p => p[0])), Math.max(...geometry.map(p => p[1]))],
+  ];
   const summary = (raw.legs || []).map(l => l.summary).filter(Boolean).join(', ');
   return {
     id: 'r' + index, provider: 'osrm', trafficAware: false,
