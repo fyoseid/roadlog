@@ -76,3 +76,17 @@ The app should speak the returned cue immediately or discard it; do not queue a 
 - Background audio and native iOS voice reliability.
 
 These remain separate tasks; this module does not claim that voice guidance is already active in the app.
+
+
+## Maneuver presentation model
+
+`js/nav/instruction.js` exports `buildInstructionModel(navState, guidanceResult)`. It is a pure, unit-neutral view model for the HUD; it does not generate phrases or convert metres into localized spoken/display text.
+
+The result contains:
+- `availability`: `ready`, `arrived`, `gps_lost`, `gps_weak`, `checking_route`, `off_route`, or `unavailable`.
+- `current`: current upcoming `Step`, distance to it in metres, scheduler phase, and a cue stage only when the cue matches this maneuver.
+- `following`: next `Step` and its distance from the current position, calculated from the two step offsets. It is `null` when there is no next step; distance is `null` if offsets are missing or inconsistent.
+- `remainingM`, `remainingS`, and `etaMs`, normalized to `null` when invalid.
+- `gps`, `routeState`, `reliable`, and `arrived` for app-level rendering decisions.
+
+Weak/lost GPS and uncertain/off-route states do not discard useful maneuver data; they change `availability` and `reliable` so the HUD can show stale/uncertain context without pretending guidance is reliable. The app still owns wording via `routing.js`, units/localization, rendering, and speech.
