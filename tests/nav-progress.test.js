@@ -83,3 +83,29 @@ test('negative route duration is normalized to zero',()=>{
   const s=nav.update({lat:38.001,lon:-94,acc:5,speed:5,t:1000},1000);
   assert.equal(s.remainingS,0);
 });
+
+test('rejects a single impossible forward jump and recovers on the next valid fix',()=>{
+  const nav=createNavigator(route,{offRouteM:55});
+  for(let t=0;t<5;t++) nav.update({lat:38+(500+t*15)/111195,lon:-94,acc:5,speed:15,t:t*1000},t*1000);
+  nav.update({lat:38+1990/111195,lon:-94,acc:5,speed:15,t:5000},5000);
+  const s=nav.update({lat:38+590/111195,lon:-94,acc:5,speed:15,t:6000},6000);
+  assert.ok(s.alongM<700,'progress should recover near 590m, not latch at route end: '+s.alongM);
+  assert.equal(s.arrived,false);
+});
+test('follows an overlapping U-turn return leg using GPS heading',()=>{
+  const geometry=[
+    ...Array.from({length:51},(_,i)=>[38+i*20/111195,-94]),
+    ...Array.from({length:50},(_,i)=>[38+(980-i*20)/111195,-94])
+  ];
+  const nav=createNavigator({...route,geometry,cumM:undefined,distanceM:1980,durationS:132});
+  let s;
+  for(let d=0,t=0;d<=1000;d+=20,t++) {
+    s=nav.update({lat:38+d/111195,lon:-94,acc:5,speed:15,heading:0,t:t*1000},t*1000);
+  }
+  for(let d=980,t=51;d>=0;d-=20,t++) {
+    s=nav.update({lat:38+d/111195,lon:-94,acc:5,speed:15,heading:180,t:t*1000},t*1000);
+  }
+  assert.ok(s.alongM>1900,'return progress should reach end: '+s.alongM);
+  assert.equal(s.routeState,'on_route');
+  assert.equal(s.reroute,null);
+});
