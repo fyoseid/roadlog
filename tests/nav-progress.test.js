@@ -11,3 +11,15 @@ test('progress follows the matched car position without a fixed 12m lag',()=>{co
 test('fresh weak fixes keep GPS weak rather than flickering to lost',()=>{const nav=createNavigator(route,{gpsLostS:10,weakAccuracyM:50});assert.equal(nav.update({lat:38,lon:-94,acc:100,t:1000},1000).gps,'weak');assert.equal(nav.update({lat:38,lon:-94,acc:120,t:9000},9000).gps,'weak');assert.equal(nav.update({lat:38,lon:-94,acc:110,t:17000},17000).gps,'weak');});
 test('GPS starts weak and becomes lost only after the startup grace period',()=>{const nav=createNavigator(route,{gpsLostS:10});assert.equal(nav.update(null,1000).gps,'weak');assert.equal(nav.update(null,10999).gps,'weak');assert.equal(nav.update(null,11000).gps,'lost');});
 test('steps are normalized into traversal order for looping routes',()=>{const looping={...route,steps:[{index:0,type:'depart',atM:0},{index:1,type:'turn',atM:180},{index:2,type:'turn',atM:90},{index:3,type:'arrive',atM:222}]};const nav=createNavigator(looping);assert.equal(nav.route.steps[1].atM,90);assert.equal(nav.route.steps[2].atM,180);});
+
+test('rejects an implausible forward GPS jump without latching progress or arrival',()=>{
+  const nav=createNavigator(route,{arriveRadiusM:5});
+  for(let i=0;i<5;i++) nav.update({lat:38+(500+i*15)/111195,lon:-94,acc:5,speed:15,t:i*1000},i*1000);
+  const jumped=nav.update({lat:38+1990/111195,lon:-94,acc:5,speed:15,t:5000},5000);
+  assert.equal(jumped.arrived,false);
+  assert.equal(jumped.routeState,'uncertain');
+  assert.ok(jumped.alongM<600,'jump must not advance progress: '+jumped.alongM);
+  const recovered=nav.update({lat:38+590/111195,lon:-94,acc:5,speed:15,t:6000},6000);
+  assert.equal(recovered.arrived,false);
+  assert.ok(recovered.alongM<620,'normal fixes should recover: '+recovered.alongM);
+});
