@@ -55,9 +55,10 @@ export function createNavigator(inputRoute, config = {}) {
   let alongM = 0, segIndex = 0, offCount = 0, wrongCount = 0;
   let lastFixAt = null, firstUpdateAt = null, lastProgressAt = null, lastMatch = null, lastFix = null, gps = 'weak';
   let rejectedJump = false, offSince = null;
-  // Phone clock skew: some devices stamp fixes seconds off the system clock. A steady offset,
-  // confirmed by 3 fixes whose spacing matches wall-clock spacing, is learned and removed;
-  // a replayed burst of old fixes (spacing doesn't match) is still rejected as stale.
+  // Phone clock skew: some devices stamp fixes seconds AHEAD of the system clock. A steady future
+  // offset, confirmed by 3 fixes whose spacing matches wall-clock spacing, is learned and removed.
+  // Fixes stamped behind the clock are never learned (a delayed stream looks the same) and stay
+  // rejected once 10 s old; a replayed burst of old fixes is rejected too.
   let skewMs = 0, skewKnown = false, skewCand = [], lastInRangeAt = -Infinity;
   const gpsAgeMs = cfg.gpsLostS * 1000;
   let fixAgeMs = null;
@@ -105,7 +106,10 @@ export function createNavigator(inputRoute, config = {}) {
     let age = nowMs - fix.t - skewMs;
     if (finite(fix.t) && validFix(fix)) {
       if (age >= -1000 && age < gpsAgeMs) { lastInRangeAt = nowMs; skewCand = []; if (skewKnown && age < 0) skewMs += age, age = 0; }
-      else if (nowMs - lastInRangeAt > gpsAgeMs) {
+      // Only fixes stamped AHEAD of the clock can teach an offset: a future time can't come from
+      // delay. A steady lag behind the clock looks exactly like a delayed (buffered) stream, which
+      // must never drive guidance or arrival, so those fixes stay rejected as stale.
+      else if (age < -1000 && nowMs - lastInRangeAt > gpsAgeMs) {
         const prev = skewCand[skewCand.length - 1];
         if (prev && !(fix.t > prev.t && Math.abs((fix.t - prev.t) - (nowMs - prev.now)) <= 1500)) skewCand = [];
         skewCand.push({t: fix.t, now: nowMs, off: nowMs - fix.t});

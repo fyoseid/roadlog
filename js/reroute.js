@@ -1,6 +1,7 @@
 // When the app may ask for a new route (Claude, app layer). Pure logic, no DOM or network.
 // The navigator (js/nav/progress.js) only reports that a reroute is warranted; this decides when to send one.
 import {NAV} from './config.js';
+import {hav} from './geo.js';
 
 // Decides whether a reroute request may start: one at a time, never within the cooldown,
 // never on a demo drive, never while GPS is weak or lost. After a failed request the wait doubles
@@ -23,8 +24,23 @@ export function createRerouteGate({cooldownMs = NAV.rerouteCooldownMs, demo = fa
   };
 }
 
-// A reroute answer is only used if the car still needs it: if the driver got back on the route
-// while the request was out, the old route is kept (no needless "Route updated").
-export function rerouteStillNeeded(navState) {
-  return !!navState && navState.routeState !== 'on_route';
+// Whether a reroute answer may replace the current route. The old route is kept (never left empty) unless:
+//  - the car is still off or uncertain on the old route (back on it: 'on_route', no needless "Route updated"),
+//  - the latest GPS is reliable: navigator says 'ok' and the fix is fresh ('unreliable' otherwise),
+//  - the car hasn't moved far from where the request started ('moved': the answer starts behind the car;
+//    the next request after the cooldown will start from where the car is).
+// Returns 'apply' | 'on_route' | 'unreliable' | 'moved'. Without ctx only the route state is checked.
+export function rerouteDecision(navState, ctx = {}) {
+  if (!navState || navState.routeState === 'on_route') return 'on_route';
+  const {from, fix, nowMs, maxMoveM = 300, maxFixAgeMs = 3000} = ctx;
+  if (fix !== undefined || nowMs !== undefined) {
+    if (navState.gps !== 'ok' || !fix || !Number.isFinite(fix.t) || !Number.isFinite(nowMs)) return 'unreliable';
+    const age = Number.isFinite(navState.fixAgeMs) ? navState.fixAgeMs : nowMs - fix.t;
+    if (age > maxFixAgeMs) return 'unreliable';
+    if (Array.isArray(from) && Number.isFinite(fix.lat) && Number.isFinite(fix.lon) && hav(from, [fix.lat, fix.lon]) > maxMoveM) return 'moved';
+  }
+  return 'apply';
+}
+export function rerouteStillNeeded(navState, ctx) {
+  return rerouteDecision(navState, ctx) === 'apply';
 }
