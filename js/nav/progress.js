@@ -50,14 +50,14 @@ export function createNavigator(inputRoute, config = {}) {
     const providerProgress = fraction * route.distanceM;
     const remainingM = Math.max(0, route.distanceM - providerProgress);
     const remainingS = Math.max(0, route.durationS * (1 - fraction));
-    const index = stepIndexAt(providerProgress);
+    const index = stepIndexAt(measuredProgress);
     const step = route.steps[index] || null;
     const nextStep = route.steps[index + 1] || null;
     const atM = step ? (step.atM ?? step.at ?? 0) : route.distanceM;
-    const toManeuverM = Math.max(0, atM - providerProgress);
+    const toManeuverM = Math.max(0, atM - measuredProgress);
     const arrived = remainingM <= cfg.arriveRadiusM || (remainingM < 25 && (lastMatch?.distanceM ?? Infinity) < 40);
     return {
-      alongM: providerProgress, remainingM, remainingS,
+      alongM: measuredProgress, remainingM, remainingS,
       etaMs: finite(nowMs) ? nowMs + remainingS * 1000 : null,
       stepIndex: index, toManeuverM, step, nextStep,
       snapped: lastMatch?.snapped || null,
