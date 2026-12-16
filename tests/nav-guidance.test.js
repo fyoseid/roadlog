@@ -69,3 +69,31 @@ test('reset allows a route replay to announce the same maneuver again',()=>{
   guidance.reset();
   assert.equal(guidance.update(state(790)).cue.stage,'advance');
 });
+
+test('adaptive thresholds extend announcement lead at highway speeds',()=>{
+  const guidance=createGuidance();
+  const slow=guidance.update(state(600),{speedMps:10});
+  assert.equal(slow.thresholds.advanceM,400);
+  assert.equal(slow.cue,null);
+  guidance.reset();
+  const highway=guidance.update(state(600),{speedMps:30});
+  assert.equal(highway.thresholds.advanceM,1050);
+  assert.equal(highway.thresholds.prepareM,360);
+  assert.equal(highway.thresholds.nowM,75);
+  assert.equal(highway.cue.stage,'advance');
+});
+
+test('adaptive thresholds are capped and remain correctly ordered',()=>{
+  const guidance=createGuidance();
+  const result=guidance.update(state(1200),{speedMps:100});
+  assert.deepEqual(result.thresholds,{advanceM:1400,prepareM:500,nowM:100});
+  assert.ok(result.thresholds.advanceM>=result.thresholds.prepareM);
+  assert.ok(result.thresholds.prepareM>=result.thresholds.nowM);
+});
+
+test('adaptive thresholds can be disabled for deterministic fixed-distance cues',()=>{
+  const guidance=createGuidance();
+  const result=guidance.update(state(600),{speedMps:30,adaptive:false});
+  assert.deepEqual(result.thresholds,{advanceM:800,prepareM:300,nowM:60});
+  assert.equal(result.cue.stage,'advance');
+});
