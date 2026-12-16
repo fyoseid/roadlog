@@ -23,3 +23,22 @@ test('rejects an implausible forward GPS jump without latching progress or arriv
   assert.equal(recovered.arrived,false);
   assert.ok(recovered.alongM<620,'normal fixes should recover: '+recovered.alongM);
 });
+
+test('follows the forward leg through an out-and-back U-turn',()=>{
+  const geometry=[
+    ...Array.from({length:51},(_,i)=>[38+i*20/111195,-94]),
+    ...Array.from({length:50},(_,i)=>[38+(980-i*20)/111195,-94])
+  ];
+  const nav=createNavigator({...route,geometry,cumM:undefined,distanceM:1980,durationS:132});
+  let s;
+  for(let d=0,t=0;d<=1000;d+=20,t++) {
+    s=nav.update({lat:38+d/111195,lon:-94,acc:5,speed:15,heading:0,t:t*1000},t*1000);
+    assert.equal(s.reroute,null,'outbound reroute at '+d);
+  }
+  for(let d=980,t=51;d>=0;d-=20,t++) {
+    s=nav.update({lat:38+d/111195,lon:-94,acc:5,speed:15,heading:180,t:t*1000},t*1000);
+    assert.equal(s.reroute,null,'return reroute at '+d);
+  }
+  assert.ok(s.alongM>1900,'route progress should follow the return leg: '+s.alongM);
+  assert.equal(s.routeState,'on_route');
+});
