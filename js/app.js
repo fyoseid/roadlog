@@ -1,7 +1,8 @@
 // Roadlog: wires the modules together. Screens: search -> preview -> driving -> report; plus trips.
 import {NAV} from './config.js';
 import {hav, compass, pointAt} from './geo.js';
-import {createRoadInfo} from './roadinfo.js';
+import * as roadInfo from './roadinfo.js';
+import {roadSignView,roadSignPanel} from './road-sign-ui.js';
 import {installSheetGestures} from './sheets.js';
 import * as store from './store.js';
 import {destinationStats, timePattern, lifetime, near} from './stats.js';
@@ -366,7 +367,7 @@ async function startDrive(demo) {
   drive = {demo, sim, hist, session: createSession({kind, route, dest, origin, clock}), route, gate: createRerouteGate({demo}),
     nav: createNavigator(route, NAV), guide: createSpokenGuidance({voice}), gps: null, gotFix: false, arriveHits: 0, watch: null};
   const owner=drive;
-  drive.road=createRoadInfo({onUpdate:()=>{if(drive===owner)updateRoad();}});
+  drive.road=roadInfo.createRoadInfo({onUpdate:()=>{if(drive===owner)updateRoad();}});
   drive.latestFix=null; drive.latestState=null;
   mv.drawRoute(route); // only the chosen route while driving
   sheet(null); show('results', false);
@@ -398,7 +399,7 @@ function watchTick(d) {
   ui.hud(hudEl, {model, live, demo: d.demo, simX: d.sim?.x || 1, hist: d.hist, destName: dest.name});
   refreshTurns(d,st,model);
   if(st.gps!=='ok'){d.arriveHits=0;updateCompass(null);}
-  d.latestState=st;updateRoad();
+  d.latestState=st;d.latestStateRoute=d.route;updateRoad();
   placeFabs();
   setGps(st.gps);                                                  // then "GPS signal lost" can be heard
 }
@@ -422,7 +423,7 @@ function onDriveFix(fix) {
   const live = drive.session.live();
   if (st.gps === 'ok') drive.gotFix = true;
   setGps(st.gps);
-  drive.latestFix=fix; drive.latestState=st;
+  drive.latestFix=fix; drive.latestState=st; drive.latestStateRoute=drive.route;
   const reliable=st.fixAccepted && st.gps==='ok';
   if(reliable && Number.isFinite(fix.lat)&&Number.isFinite(fix.lon)) {
     updateCompass(fix,live.heading);
@@ -469,6 +470,7 @@ async function reroute(p, heading) {
     const r = set.routes[0];
     d.route = r; route = r; routeSet=set; routeSel=0; routeOrigin={ll:p,real:true};
     d.arriveHits=0;d.nav.setRoute(r); d.guide.reset();mv.drawRoute(r);
+    updateRoad(); // clear the old-route signs until a state for the replacement route arrives
     $('routeinfo').textContent=set.routes.length===1?'Route updated · 1 route available':`Fastest estimate selected · ${set.routes.length} routes compared`;
     show('routeinfo',true);
     voice.say('Route updated');
@@ -482,7 +484,7 @@ function endUi() {
   if (drive?.watch) clearInterval(drive.watch);
   drive?.gate?.cancel();
   drive?.guide?.reset();
-  drive?.road?.reset(); signsKey=''; mv.setRoadSigns([]); show('road-sign-legend',false); show('routeinfo',false); $('limitval').textContent='–';                           // silence and forget any pending cue
+  drive?.road?.reset(); signsKey=''; signPanelHtml=''; $('roadSignPanel').innerHTML=''; mv.setRoadSigns([]); show('road-sign-legend',false); show('routeinfo',false); $('limitval').textContent='–';                           // silence and forget any pending cue
   show('gpsnote', false);
   try { wakeLock?.release(); } catch (e) {} wakeLock = null;
   for (const id of ['banner', 'navbar', 'mute', 'recenter', 'simbar']) show(id, false);
@@ -536,15 +538,22 @@ function updateCompass(fix, fallback) {
   $('headinglabel').textContent=Number.isFinite(h)?compass(h).replace('north','N').replace('south','S').replace('east','E').replace('west','W'):'N';
   $('compass').setAttribute('aria-label',Number.isFinite(h)?'North-up map; traveling '+compass(h):'North-up map; heading unavailable');
 }
-let signsKey='';
+let signsKey='',signPanelHtml='';
 function updateRoad() {
   if(!drive?.road)return;
-  const fix=drive.latestFix, st=drive.latestState;
-  const info=st?.gps==='ok' ? drive.road.current(fix,st.routeState):{limit:null,signs:[]};
+  // Lazily replace the tracker on route identity change, without touching the engine's reroute wiring.
+  if(drive.signTrackerRoute!==drive.route){
+    drive.signTrackerRoute=drive.route;
+    drive.signTracker=roadInfo.createSignTracker?.(drive.route) ?? null;
+  }
+  const info=roadSignView({road:drive.road,tracker:drive.signTracker,fix:drive.latestFix,state:drive.latestState,
+    demo:drive.demo,routeMatches:drive.latestStateRoute===drive.route});
   $('limitval').textContent=info.limit??'–';
-  const key=info.signs.map(s=>s.id).join(',');
-  if(key!==signsKey){mv.setRoadSigns(info.signs);signsKey=key;}
-  show('road-sign-legend',info.signs.length>0);
+  const key=info.mapSigns.map(s=>[s.type,s.id,s.lat,s.lon].join(':')).sort().join(',');
+  if(key!==signsKey){mv.setRoadSigns(info.mapSigns);signsKey=key;}
+  show('road-sign-legend',info.mapSigns.length>0);
+  const html=roadSignPanel(info);
+  if(html!==signPanelHtml){$('roadSignPanel').innerHTML=html;signPanelHtml=html;placeFabs();}
 }
 let saving=null, saveCtl=null;
 function openSave(p) {
