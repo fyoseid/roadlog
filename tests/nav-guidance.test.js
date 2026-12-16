@@ -97,3 +97,9 @@ test('adaptive thresholds can be disabled for deterministic fixed-distance cues'
   assert.deepEqual(result.thresholds,{advanceM:800,prepareM:300,nowM:60});
   assert.equal(result.cue.stage,'advance');
 });
+
+test('missing or zero speed preserves configured fixed thresholds',()=>{
+  const guidance=createGuidance();
+  assert.deepEqual(guidance.update(state(790)).thresholds,{advanceM:800,prepareM:300,nowM:60});
+  assert.deepEqual(guidance.update(state(790),{speedMps:0}).thresholds,{advanceM:800,prepareM:300,nowM:60});
+});
