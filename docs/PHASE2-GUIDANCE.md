@@ -13,7 +13,7 @@ Status: implementation in progress. This document describes the first isolated e
 
 ```js
 const guidance = createGuidance(config);
-const result = guidance.update(navState);
+const result = guidance.update(navState, {speedMps: currentSpeedMps});
 guidance.reset();
 ```
 
@@ -23,6 +23,13 @@ Default thresholds:
 - `nowM: 60` — immediate maneuver cue.
 
 Thresholds must satisfy `advanceM >= prepareM >= nowM >= 0`.
+
+By default, passing `context.speedMps` enables adaptive lead distances:
+- Advance: speed × 35 seconds, clamped to 400–1400m.
+- Prepare: speed × 12 seconds, clamped to 150–500m.
+- Immediate: speed × 2.5 seconds, clamped to 35–100m.
+
+This gives highway drivers earlier warnings while keeping city cues closer. If speed is unavailable or zero, conservative minimum thresholds apply. Pass `{adaptive:false}` to use the fixed configured thresholds. The active thresholds are included in every result as `result.thresholds` for UI/debugging.
 
 `update()` returns:
 ```js
@@ -53,7 +60,7 @@ A cue is emitted at most once per stage per maneuver. When one GPS update skips 
 
 ## Intended app integration
 
-The app should call `guidance.update(navState)` after each navigation progress update. If `result.cue` is non-null, it can combine:
+The app should call `guidance.update(navState, {speedMps})` after each navigation progress update, using the latest reliable GPS speed when available. If `result.cue` is non-null, it can combine:
 - the stage-specific phrase,
 - `routing.js`'s existing `stepText(result.cue.step, destinationName)`,
 - `routing.js`'s existing `spokenDist(result.cue.distanceM)`.
