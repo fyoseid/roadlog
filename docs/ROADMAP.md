@@ -26,18 +26,20 @@ Phase 2.1 is not a replacement for the original Phase 3 roadmap. Phases 1 and 2 
 - [ ] Verify save, rename, delete and revisit destinations, including dropped pins.
 - [ ] Verify map fallback, GPS loss/recovery, voice sequence, arrival and demo/real trip separation on phone.
 - [ ] Review Claude's reliability branch and 30-minute road-data cache before integration.
-- [ ] Run all automated regression tests and device demo tests before accepting this milestone.
+- [ ] Show a visible build ID and stamp the approved source SHA in deployment.
+- [ ] Run automated tests on every branch and PR; use a repeatable phone checklist before accepting this milestone.
 
 ## 3A — Map and road awareness
 - [ ] Accurate mapped speed limits; show unknown for missing, conflicting, stale or conditional values.
 - [ ] Mapped stop signs, signals, yields and available road restrictions, with direction and location validation.
-- [ ] Road-data cache, request throttling, retry backoff, data age and bounded memory.
+- [ ] Road-data cache, request throttling, retry backoff and bounded memory — **IN REVIEW** on claude/nav-reliability (30-minute tile cache). Data-age display remains to do.
 - [ ] Expandable/collapsible upcoming-turn list and dismissible navigation menus.
 - [ ] Named saved places, search addresses, dropped pins, map symbol filters.
 
 Acceptance: speed-limit and sign data remain clearly distinct from live traffic and live signal state. Never imply a traffic signal's present color or substitute map data for posted signs.
 
 ## 3B — Custom and intelligent routing
+- [ ] First select and document the routing provider, waypoint/avoidance support, cost and license. The public OSRM demo is prototype-only; do not promise unsupported exclusions.
 - [ ] Fastest and shortest alternatives, avoid highways/tolls where routing provider supports them, familiar routes.
 - [ ] Tap to add waypoints/stops; reorder and delete stops; save, rename and reload a custom route.
 - [ ] Reverse, out-and-back, and round-trip routes respecting one-way roads and routing restrictions.
@@ -47,6 +49,7 @@ Acceptance: speed-limit and sign data remain clearly distinct from live traffic 
 Acceptance: routing preferences must actually affect provider/route selection, not merely labels. Impossible or unsupported requests are explained; rerouting never silently drops required stops.
 
 ## 3C — Live traffic intelligence
+- [ ] Agree once on common backend, hosting, privacy and approved cost budget for 3C, 3D and 4 before committing to a provider.
 - [ ] Select a traffic-aware provider after reviewing coverage, licensing, costs, availability and privacy.
 - [ ] Traffic segments: free-flow, moderate, heavy, severe, unknown.
 - [ ] Distinguish baseline ETA from traffic-adjusted ETA; show additional delay and data freshness.
@@ -56,6 +59,7 @@ Acceptance: routing preferences must actually affect provider/route selection, n
 Acceptance: real traffic claims require real provider observations. OSRM prototype estimates are not live traffic; synthetic fixtures are explicitly marked demo. Do not represent estimated delays as guarantees.
 
 ## 3D — Community reporting
+- [ ] Before implementation, verify relevant legal constraints and App Store policies for police/speed-check reporting, privacy and moderation.
 - [ ] Report police/speed-check sightings, crashes, congestion, roadwork, hazards and closures.
 - [ ] Incident categories, map markers, timestamps, confirmation and outdated-report options.
 - [ ] Deduplicate events, expire by category, validate proximity, apply confidence, rate limits and moderation.
@@ -65,6 +69,8 @@ Acceptance: real traffic claims require real provider observations. OSRM prototy
 Acceptance: reports are clearly unverified when appropriate, cannot persist indefinitely, and never encourage speeding or unsafe behavior. Real community reporting requires a shared backend, not local-only storage.
 
 ## 4 — Native iPhone experience
+- [ ] Decide whether to port the pure JS engine to Swift or reuse it; the regression suite defines required behavior.
+- Foreground web navigation cannot guarantee background GPS or speech on screen lock. Native support is the intended resolution, subject to permissions and device tests.
 - [ ] SwiftUI native UI and routing/map provider integration.
 - [ ] Background GPS/location permissions, lock-screen navigation, audio interruptions, battery optimization.
 - [ ] Live Activities/Dynamic Island, offline trip recording, cloud sync and secure accounts.
@@ -80,5 +86,5 @@ Acceptance: device testing covers foreground/background, location permission sta
 ## Immediate release notes (Dec 16, 2026)
 - main: 8ca495fb (search-menu fix).
 - gh-pages: b6d20090 (three commits behind as checked; not deployed by this document).
-- Claude's branch claude/nav-reliability is two commits ahead of main, pending review. Its separate app.js wiring commit e27b72c changes 11 lines (6 additions and 5 deletions), including reroute success/failure reporting, stale-reroute rejection and road-data look-ahead. The stabilization test adjusts cache-expiry expectations for the new 30-minute cache. Changes in shared navigation engine modules require ChatGPT review. See TEAM.md.
+- Claude's branch claude/nav-reliability is two commits ahead of main, pending review. Its separate app.js wiring commit e27b72c changes 11 lines (6 additions and 5 deletions), including reroute success/failure reporting, stale-reroute rejection and road-data look-ahead. The stabilization test adjusts cache-expiry expectations for the new 30-minute cache. Claude owns navigation modules; ChatGPT reviews the isolated application wiring and verifies integration. Independent test run: 143/143 passed; real-phone and final integration review pending. See TEAM.md.
 - No application code or deployment was changed by this roadmap.
