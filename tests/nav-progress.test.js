@@ -60,6 +60,19 @@ test('does not report arrival when route progress is near the end but GPS is out
   assert.equal(s.arrived,false,'being near the final route segment is not enough');
 });
 
+test('missing or invalid GPS fixes cannot preserve a stale arrival state',()=>{
+  const nav=createNavigator(route,{arriveRadiusM:35,gpsLostS:10});
+  const atEnd=nav.update({lat:38.002,lon:-94,acc:5,speed:0,t:1000},1000);
+  assert.equal(atEnd.arrived,true);
+  const missing=nav.update(null,2000);
+  assert.equal(missing.gps,'ok','GPS watchdog grace period remains intact');
+  assert.equal(missing.arrived,false,'arrival must require a fresh fix in this update');
+  const invalid=nav.update({lat:91,lon:-94,acc:5,speed:0,t:3000},3000);
+  assert.equal(invalid.arrived,false,'invalid coordinates must not reuse the previous fix');
+  const fresh=nav.update({lat:38.002,lon:-94,acc:5,speed:0,t:4000},4000);
+  assert.equal(fresh.arrived,true,'a fresh valid fix may confirm arrival again');
+});
+
 test('weak GPS cannot leave a stale arrival state active',()=>{
   const nav=createNavigator(route,{arriveRadiusM:35});
   const atEnd=nav.update({lat:38.002,lon:-94,acc:5,speed:0,t:1000},1000);
