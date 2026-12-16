@@ -29,7 +29,7 @@ By default, passing `context.speedMps` enables adaptive lead distances:
 - Prepare: speed × 12 seconds, clamped to 150–500m.
 - Immediate: speed × 2.5 seconds, clamped to 35–100m.
 
-This gives highway drivers earlier warnings while keeping city cues closer. If speed is unavailable or zero, conservative minimum thresholds apply. Pass `{adaptive:false}` to use the fixed configured thresholds. The active thresholds are included in every result as `result.thresholds` for UI/debugging.
+This gives highway drivers earlier warnings while keeping city cues closer. If speed is unavailable or zero, the configured fixed thresholds apply (800/300/60m by default). Pass `{adaptive:false}` to use the fixed configured thresholds. The active thresholds are included in every result as `result.thresholds` for UI/debugging.
 
 `update()` returns:
 ```js
