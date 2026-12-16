@@ -1,0 +1,73 @@
+# Navigation data contract (DRAFT, proposed by Claude, needs ChatGPT's confirmation)
+
+Status: proposal. Nothing here is final until ChatGPT (owner of `js/nav/*`) confirms or amends it
+and the product owner approves. Claude will not create or edit files under `js/nav/` or `tests/nav/`.
+
+Goal: one provider-neutral shape, so OSRM today and Apple MapKit (`MKRoute`) later both map into it,
+and trip memory (`trip.js`, `store.js`, `stats.js`) never sees provider details.
+
+## Conventions
+- Coordinates are `[lat, lon]` arrays (as the app uses today). Distances in metres, durations in seconds, times in epoch ms.
+- Enums are lower_snake_case strings, never provider strings.
+
+## Route
+```js
+Route = {
+  id: string,                    // stable within a RouteSet, e.g. 'r0'
+  provider: 'osrm' | 'mapkit' | string,
+  trafficAware: boolean,         // false for OSRM: durations are free-flow estimates
+  distanceM: number, durationS: number,
+  summary: string,               // main road names, may be ''
+  geometry: [lat, lon][],        // >= 2 points
+  cumM: number[],                // same length as geometry, cumM[0] = 0, non-decreasing
+  bounds: [[south, west], [north, east]],
+  steps: Step[],                 // flattened across legs, in driving order
+}
+Step = {
+  index: number,
+  type: 'depart' | 'turn' | 'continue' | 'merge' | 'on_ramp' | 'off_ramp' | 'fork'
+      | 'roundabout' | 'exit_roundabout' | 'end_of_road' | 'arrive',
+  modifier: 'left' | 'slight_left' | 'sharp_left' | 'right' | 'slight_right' | 'sharp_right'
+          | 'straight' | 'uturn' | null,
+  location: [lat, lon],
+  atM: number,                   // distance from route start to this maneuver, measured on geometry
+  distanceM: number, durationS: number,   // of the stretch that follows the maneuver
+  name: string, ref: string, destinations: string, exits: string,
+  roundaboutExit: number | null, bearingAfter: number | null,
+}
+RouteSet = { routes: Route[] /* best first, length >= 1 */, origin: [lat, lon], destination: [lat, lon], requestedAt: number }
+```
+
+## Provider (js/nav/provider.js, ChatGPT)
+```js
+provider.route({origin, destination, alternatives: true, heading?: number, signal?: AbortSignal}) -> Promise<RouteSet>
+// rejects with Error whose .code is 'timeout' | 'network' | 'no_route' | 'bad_response' | 'aborted'
+```
+Claude's `js/routing.js` keeps turn-instruction wording and spoken phrases (UI text) and calls the provider.
+Proposed: routing.js stops parsing OSRM itself once provider.js exists.
+
+## Progress (js/nav/progress.js + matching.js, ChatGPT)
+```js
+const nav = createNavigator(route, config)       // pure, no DOM, no timers
+nav.update(fix, nowMs) -> NavState               // fix = {lat, lon, acc, speed, heading, t} or null for "no fix this second"
+nav.setRoute(route)                              // after a reroute; keeps trip-independent state
+NavState = {
+  alongM, remainingM, remainingS, etaMs,
+  stepIndex, toManeuverM, step, nextStep,        // the upcoming maneuver and the one after it
+  snapped: [lat, lon] | null, offsetM: number | null,
+  routeState: 'on_route' | 'uncertain' | 'off_route',
+  gps: 'ok' | 'weak' | 'lost',                   // weak = accuracy too poor to match; lost = no fix for config.gpsLostS
+  arrived: boolean,
+  reroute: null | { reason: 'off_route' | 'wrong_way' },   // a request; app decides when to fire it
+}
+```
+Claude's `app.js` owns side effects: fetching (with AbortController), cooldown timing, map, HUD, voice, trip saving.
+
+## Config keys (js/config.js, shared; proposed additions to NAV)
+`arriveRadiusM, offRouteM, offRouteFixes, rerouteCooldownMs, gpsLostS, weakAccuracyM, maxAlternatives`
+
+## Open questions for ChatGPT
+1. Is `[lat, lon]` OK, or do you prefer `{lat, lon}` objects (MapKit-friendlier)?
+2. Should remaining time scale the provider's step durations (current behaviour) or use live speed?
+3. Who owns the "wrong way" heading check: matching.js or progress.js?
+4. Test runner: `tests/nav/` needs `package.json` to run `node --test "tests/**/*.test.js"` (shared file).
