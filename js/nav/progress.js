@@ -49,10 +49,18 @@ export function createNavigator(inputRoute, config = {}) {
     wrongWayAngleDeg: finite(config.wrongWayAngleDeg) ? config.wrongWayAngleDeg : 135,
     wrongWayFixes: Number.isInteger(config.wrongWayFixes) ? Math.max(1, config.wrongWayFixes) : 2,
   };
+  // off-route also needs this long away from the route (as long as offRouteFixes take at one fix
+  // per second), so a phone sending 5 fixes a second can't trigger a reroute in 0.4 s
+  cfg.offRouteMinS = finite(config.offRouteMinS) ? Math.max(0, config.offRouteMinS) : cfg.offRouteFixes - 1;
   let alongM = 0, segIndex = 0, offCount = 0, wrongCount = 0;
   let lastFixAt = null, firstUpdateAt = null, lastProgressAt = null, lastMatch = null, lastFix = null, gps = 'weak';
-  let rejectedJump = false;
+  let rejectedJump = false, offSince = null;
+  // Phone clock skew: some devices stamp fixes seconds off the system clock. A steady offset,
+  // confirmed by 3 fixes whose spacing matches wall-clock spacing, is learned and removed;
+  // a replayed burst of old fixes (spacing doesn't match) is still rejected as stale.
+  let skewMs = 0, skewKnown = false, skewCand = [], lastInRangeAt = -Infinity;
   const gpsAgeMs = cfg.gpsLostS * 1000;
+  let fixAgeMs = null;
 
   function stepIndexAt(distance) {
     const future = route.steps.findIndex((item, i) => i > 0 && (item.atM ?? item.at ?? 0) > distance + 8);
@@ -80,7 +88,8 @@ export function createNavigator(inputRoute, config = {}) {
       snapped: lastMatch?.snapped || null,
       offsetM: lastMatch?.distanceM ?? null,
       segIndex: lastMatch?.segmentIndex ?? segIndex,
-      routeState: offCount >= cfg.offRouteFixes || wrongCount >= cfg.wrongWayFixes ? 'off_route' : offCount > 0 || wrongCount > 0 || !lastMatch || rejectedJump ? 'uncertain' : 'on_route',
+      fixAgeMs,
+      routeState: (offCount >= cfg.offRouteFixes && offSince != null && (lastFixAt - offSince) / 1000 >= cfg.offRouteMinS) || wrongCount >= cfg.wrongWayFixes ? 'off_route' : offCount > 0 || wrongCount > 0 || !lastMatch || rejectedJump ? 'uncertain' : 'on_route',
       gps, arrived, fixAccepted: allowArrival, reroute: arrived ? null : reroute,
     };
   }
@@ -93,21 +102,34 @@ export function createNavigator(inputRoute, config = {}) {
         : nowMs - lastFixAt >= cfg.gpsLostS * 1000) gps = 'lost';
       return snapshot(nowMs);
     }
-    const age = nowMs - fix.t;
+    let age = nowMs - fix.t - skewMs;
+    if (finite(fix.t) && validFix(fix)) {
+      if (age >= -1000 && age < gpsAgeMs) { lastInRangeAt = nowMs; skewCand = []; if (skewKnown && age < 0) skewMs += age, age = 0; }
+      else if (nowMs - lastInRangeAt > gpsAgeMs) {
+        const prev = skewCand[skewCand.length - 1];
+        if (prev && !(fix.t > prev.t && Math.abs((fix.t - prev.t) - (nowMs - prev.now)) <= 1500)) skewCand = [];
+        skewCand.push({t: fix.t, now: nowMs, off: nowMs - fix.t});
+        if (skewCand.length >= 3) {
+          skewMs = Math.min(...skewCand.map(c => c.off)); skewKnown = true; skewCand = [];
+          age = nowMs - fix.t - skewMs; lastInRangeAt = nowMs;
+        }
+      }
+    }
     if (!validFix(fix) || !finite(fix.acc) || fix.acc < 0 || !finite(fix.t) || age >= gpsAgeMs || age < -1000 || (lastFixAt != null && fix.t <= lastFixAt)) {
       // Never let malformed coordinates preserve an earlier "GPS ok" state.
       // Keep the last accepted position for display, but pause guidance until
       // a fresh, valid fix arrives. The watchdog can still progress to "lost".
       gps = nowMs - (lastFixAt ?? firstUpdateAt) >= gpsAgeMs ? 'lost' : 'weak';
-      offCount = wrongCount = 0;
+      offCount = wrongCount = 0; offSince = null;
       return snapshot(nowMs);
     }
     rejectedJump = false;
+    fixAgeMs = Math.max(0, age);
     // Any fresh, valid fix keeps the GPS watchdog alive, even when its accuracy is weak.
     lastFixAt = finite(fix.t) ? fix.t : nowMs;
     if (fix.acc > cfg.weakAccuracyM) {
       gps = 'weak';
-      offCount = wrongCount = 0;
+      offCount = wrongCount = 0; offSince = null;
       return snapshot(nowMs);
     }
 
@@ -138,10 +160,13 @@ export function createNavigator(inputRoute, config = {}) {
     lastFix = {lat: fix.lat, lon: fix.lon};
     segIndex = match.segmentIndex;
 
-    if (match.distanceM > cfg.offRouteM) {
+    // a fix that may be 30 m off needs to be further from the route before it counts as "off"
+    const offLimitM = cfg.offRouteM + Math.max(0, fix.acc - 15);
+    if (match.distanceM > offLimitM) {
       offCount++;
+      if (offSince == null) offSince = fixAt;
     } else {
-      offCount = 0;
+      offCount = 0; offSince = null;
       // Keep progress monotonic without subtracting a fixed offset from the matched car position.
       alongM = Math.max(alongM, match.alongM);
       alongM = clamp(alongM, 0, route._measuredM);
@@ -149,7 +174,8 @@ export function createNavigator(inputRoute, config = {}) {
     }
 
     let reroute = null;
-    if (offCount >= cfg.offRouteFixes) reroute = {reason: 'off_route'};
+    const offLong = offSince != null && (fixAt - offSince) / 1000 >= cfg.offRouteMinS;
+    if (offCount >= cfg.offRouteFixes && offLong) reroute = {reason: 'off_route'};
     if (heading != null && speed >= 2 && match.distanceM <= cfg.offRouteM) {
       const delta = Math.abs(((heading - match.bearing + 540) % 360) - 180);
       wrongCount = delta >= cfg.wrongWayAngleDeg ? wrongCount + 1 : 0;
@@ -161,7 +187,7 @@ export function createNavigator(inputRoute, config = {}) {
 
   function setRoute(nextRoute) {
     route = prepareRoute(nextRoute);
-    alongM = 0; segIndex = 0; offCount = 0; wrongCount = 0; lastProgressAt = null; lastMatch = null; lastFix = null; rejectedJump = false;
+    alongM = 0; segIndex = 0; offCount = 0; offSince = null; wrongCount = 0; lastProgressAt = null; lastMatch = null; lastFix = null; rejectedJump = false;
   }
 
   return {update, setRoute, get route() { return route; }};

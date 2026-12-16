@@ -112,5 +112,8 @@ export function cueText(cue, destName) {
     return `${destName || 'Your destination'} is${side}`;
   }
   const text = stepText(s, destName);
-  return cue.stage === 'now' || !(cue.distanceM > 0) ? text : `In ${spokenDist(cue.distanceM)}, ${text}`;
+  const head = cue.stage === 'now' || !(cue.distanceM > 0) ? text : `In ${spokenDist(cue.distanceM)}, ${text}`;
+  if (!cue.then?.step) return head;
+  const n = cue.then.step, nt = n.type === 'arrive' ? `arrive at ${destName || 'your destination'}` : stepText(n, destName);
+  return `${head}, then ${nt.charAt(0).toLowerCase() + nt.slice(1)}`;
 }

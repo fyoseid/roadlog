@@ -16,10 +16,13 @@ export function createGuidance(config = {}) {
 
   let currentKey = null;
   let announced = new Set();
+  let carried = null;   // {key, stages}: stages already covered by a "…, then …" cue for the next maneuver
+  const keyOf = (index, s) => `${index}:${s.type || ''}:${s.atM ?? s.at ?? ''}`;
 
   function reset() {
     currentKey = null;
     announced = new Set();
+    carried = null;
   }
 
   function update(navState, context = {}) {
@@ -39,13 +42,17 @@ export function createGuidance(config = {}) {
       : {advanceM, prepareM, nowM};
     const step = navState?.step || null;
     const stepIndex = Number.isInteger(navState?.stepIndex) ? navState.stepIndex : -1;
+    // Latency: the fix is already fixAgeMs old when it gets here, so at speed the car is that much
+    // closer to the maneuver than the fix says (capped at 2 s). Cues use the projected distance.
+    const lagS = hasSpeed && finite(navState?.fixAgeMs) ? clamp(navState.fixAgeMs / 1000, 0, 2) : 0;
     const distanceM = finite(navState?.toManeuverM)
-      ? Math.max(0, navState.toManeuverM) : null;
-    const key = step ? `${stepIndex}:${step.type || ''}:${step.atM ?? step.at ?? ''}` : null;
+      ? Math.max(0, navState.toManeuverM - speedMps * lagS) : null;
+    const key = step ? keyOf(stepIndex, step) : null;
 
     if (key !== currentKey) {
       currentKey = key;
-      announced = new Set();
+      announced = carried?.key === key ? new Set(carried.stages) : new Set();
+      carried = null;
     }
 
     let phase = 'unavailable';
@@ -78,10 +85,18 @@ export function createGuidance(config = {}) {
     // and mark earlier thresholds consumed so stale announcements are not queued.
     for (const stage of reached) announced.add(stage);
     const stage = reached[reached.length - 1];
-    return {
-      stepIndex, step, distanceM, phase, thresholds: active,
-      cue: {id: `${key}:${stage}`, stepIndex, stage, step, distanceM},
-    };
+    const cue = {id: `${key}:${stage}`, stepIndex, stage, step, distanceM};
+    // Two maneuvers close together: say both now ("Turn right, then turn left") so the second
+    // isn't squeezed in while the first is still being spoken. The second then only gets its
+    // own "now" cue.
+    const next = navState?.nextStep;
+    const gapM = next ? (next.atM ?? next.at) - (step.atM ?? step.at) : NaN;
+    if ((stage === 'prepare' || stage === 'now') && next && finite(gapM) && gapM >= 0 &&
+        gapM <= Math.max(150, speedMps * 10)) {
+      cue.then = {step: next, gapM};
+      carried = {key: keyOf(stepIndex + 1, next), stages: next.type === 'arrive' ? [] : ['advance', 'prepare']};
+    }
+    return {stepIndex, step, distanceM, phase, thresholds: active, cue};
   }
 
   return {update, reset};
