@@ -149,6 +149,8 @@ export function limitAt(info, fix, routeState) {
 // map tile (about 1.1 km x 0.85 km) for TILE_TTL_MS and reused when you pass the same area again.
 // One request at a time; the tile ahead of the car (or along the route) is fetched before you reach
 // it; failures back off (30 s, 60 s, 2 min, up to 5 min) and rotate through the Overpass servers.
+// MIN_ANY_GAP_MS / MAX_PER_MIN bound ALL requests (also 'missing tiles around the car' after jumps or fast tile crossings)
+export const MIN_ANY_GAP_MS = 4000, MAX_PER_MIN = 6;
 export const MIN_GAP_MS = 15000, TILE_DEG = 0.01, TILE_TTL_MS = 30 * 60000, MAX_TILES = 24;
 export const tileKey = (lat, lon) => `${Math.floor(lat / TILE_DEG)}:${Math.floor(lon / TILE_DEG)}`;
 const tileBox = key => { const [a, b] = key.split(':').map(Number); return [a * TILE_DEG, b * TILE_DEG, (a + 1) * TILE_DEG, (b + 1) * TILE_DEG]; };
@@ -168,10 +170,17 @@ export function tileQuery(keys) {
   return `[out:json][timeout:15];(way["highway"~"^(${ROAD_TYPES})$"]${box};node["highway"~"^(traffic_signals|stop|give_way)$"]${box};);out geom;`;
 }
 
+// Retry-After is either seconds or an HTTP date; capped at 15 min so a bad header can't disable road data for the drive
+export function retryAfterMs(value, nowMs = Date.now()) {
+  const v = String(value ?? '').trim(); if (!v) return 0;
+  const ms = /^\d+(\.\d+)?$/.test(v) ? +v * 1000 : Date.parse(v) - nowMs;
+  return Number.isFinite(ms) && ms > 0 ? Math.min(ms, 15 * 60000) : 0;
+}
 // the map layer only knows stop signs and signals; yields are available through signsNear/createSignTracker
 const mapped = g => g.type === 'stop' || g.type === 'traffic_signals';
 export function createRoadInfo({fetcher = fetch, now = Date.now, onUpdate = () => {}, endpoints = SERVICES.overpass, ttlMs = TILE_TTL_MS, maxTiles = MAX_TILES} = {}) {
   const tiles = new Map();            // key -> {data, at, used}
+  const recent = [];                 // request times in the last minute
   let ctl = null, lastRequestAt = -Infinity, generation = 0, failures = 0, retryAt = -Infinity, server = endpoints.length > 1 ? 1 : 0, requests = 0;
   const fresh = key => { const t = tiles.get(key); return t && now() - t.at < ttlMs ? t : null; };
   function current(fix, state) {
@@ -227,12 +236,11 @@ export function createRoadInfo({fetcher = fetch, now = Date.now, onUpdate = () =
     const ticket = generation, request = (ctl = new AbortController());
     const timer = setTimeout(() => request.abort(), 20000);
     const url = endpoints[server % endpoints.length];
-    requests++; lastRequestAt = now();
+    requests++; lastRequestAt = now(); recent.push(lastRequestAt);
     try {
       const response = await fetcher(url, {method: 'POST', body: 'data=' + encodeURIComponent(tileQuery(keys)), headers: {'Content-Type': 'application/x-www-form-urlencoded'}, signal: request.signal});
       if (!response.ok) {
-        const ra = Number(response.headers?.get?.('Retry-After'));
-        throw Object.assign(new Error('Road data unavailable ' + response.status), {retryMs: Number.isFinite(ra) && ra > 0 ? ra * 1000 : 0});
+        throw Object.assign(new Error('Road data unavailable ' + response.status), {retryMs: retryAfterMs(response.headers?.get?.('Retry-After'), now())});
       }
       const parsed = parseRoadInfo(await response.json());
       if (ticket !== generation || request.signal.aborted) return;
@@ -252,6 +260,9 @@ export function createRoadInfo({fetcher = fetch, now = Date.now, onUpdate = () =
   // call with each good fix; ahead: optional {points: [[lat,lon],...]} along the route in front of the car
   async function refresh(fix, ahead) {
     if (!fix || !valid([fix.lat, fix.lon]) || !(fix.acc >= 0) || fix.acc > 30 || ctl || now() < retryAt) return;
+    if (now() - lastRequestAt < MIN_ANY_GAP_MS) return;
+    while (recent.length && now() - recent[0] >= 60000) recent.shift();
+    if (recent.length >= MAX_PER_MIN) return;
     const keys = wanted(fix, ahead);
     if (keys) await fetchTiles(keys);
   }

@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import {createNavigator} from '../js/nav/progress.js';
 import {createGuidance} from '../js/nav/guidance.js';
 import {cueText} from '../js/routing.js';
-import {createRerouteGate, rerouteStillNeeded} from '../js/reroute.js';
-import {createRoadInfo, tileKey, tileQuery, MIN_GAP_MS} from '../js/roadinfo.js';
+import {createRerouteGate, rerouteStillNeeded, rerouteDecision} from '../js/reroute.js';
+import {createRoadInfo, tileKey, tileQuery, MIN_GAP_MS, MAX_PER_MIN, retryAfterMs} from '../js/roadinfo.js';
 import {NAV} from '../js/config.js';
 
 const M = 1 / 111195, LM = 1 / (111195 * Math.cos(40 * Math.PI / 180));
@@ -21,10 +21,18 @@ test('phone clock 5 s ahead: learned after 3 steady fixes, then navigation works
   assert.equal(s.gps, 'ok'); assert.equal(s.routeState, 'on_route');
   assert.ok(s.fixAgeMs >= 0 && s.fixAgeMs < 1000, 'age after skew ' + s.fixAgeMs);
 });
-test('phone clock 30 s behind: learned the same way', () => {
+test('fixes 30 s behind the clock are not learned as skew: a delayed stream stays rejected', () => {
+  // A phone clock 30 s behind and a stream delivered 30 s late look identical; only the second is
+  // dangerous, so neither is trusted (tradeoff: such a phone shows weak GPS, as before this branch).
   const nav = createNavigator(route(), NAV); let s;
-  for (let k = 0; k < 4; k++) s = nav.update(fix(100 + k * 15, 0, k * 1000 - 30000), k * 1000);
-  assert.equal(s.gps, 'ok');
+  for (let k = 0; k < 6; k++) s = nav.update(fix(100 + k * 15, 0, k * 1000 - 30000), k * 1000);
+  assert.notEqual(s.gps, 'ok');
+});
+test('a steadily delayed stream cannot confirm arrival', () => {
+  const nav = createNavigator(route(), NAV); let s;
+  // every fix arrives 12 s late, the last ones right at the destination
+  for (let k = 0; k < 8; k++) s = nav.update(fix(1990 + k, 0, 20000 + k * 1000 - 12000, {speed: 1}), 20000 + k * 1000);
+  assert.equal(s.arrived, false); assert.notEqual(s.gps, 'ok'); assert.equal(s.fixAccepted, false);
 });
 test('a burst of replayed old fixes is still rejected (spacing does not match the clock)', () => {
   const nav = createNavigator(route(), NAV);
@@ -156,4 +164,40 @@ test('road data: memory stays bounded (least recently used tiles dropped)', asyn
   const ri = createRoadInfo({now: () => now, fetcher: fakeOverpass(log), maxTiles: 6});
   for (let k = 0; k < 20; k++) { now += MIN_GAP_MS; await ri.refresh(rfix(40.005 + k * 0.01, {speed: 0})); }
   assert.ok(ri.stats.tiles <= 6, 'tiles ' + ri.stats.tiles);
+});
+
+// ---------- review follow-ups (ChatGPT on #4) ----------
+test('reroute answer: kept old route when GPS is weak/lost or stale, or the car moved far since the request', () => {
+  const off = {routeState: 'off_route', gps: 'ok', fixAgeMs: 500};
+  const f = {lat: 40, lon: -75, t: 10000};
+  assert.equal(rerouteDecision(off, {from: [40, -75], fix: f, nowMs: 10500}), 'apply');
+  assert.equal(rerouteDecision({...off, gps: 'weak'}, {from: [40, -75], fix: f, nowMs: 10500}), 'unreliable');
+  assert.equal(rerouteDecision({...off, gps: 'lost'}, {from: [40, -75], fix: f, nowMs: 10500}), 'unreliable');
+  assert.equal(rerouteDecision({...off, fixAgeMs: 5000}, {from: [40, -75], fix: f, nowMs: 15000}), 'unreliable');
+  assert.equal(rerouteDecision(off, {from: [40, -75], fix: null, nowMs: 10500}), 'unreliable');
+  assert.equal(rerouteDecision(off, {from: [39.996, -75], fix: f, nowMs: 10500}), 'moved');       // ~445 m
+  assert.equal(rerouteDecision({...off, routeState: 'on_route'}, {fix: f, nowMs: 10500}), 'on_route');
+  assert.equal(rerouteStillNeeded({...off, gps: 'weak'}, {fix: f, nowMs: 10500}), false);
+});
+test('road data: total requests stay bounded through rapid tile crossings and position jumps', async () => {
+  let now = 0; const log = [];
+  const ri = createRoadInfo({now: () => now, fetcher: fakeOverpass(log), maxTiles: 100});
+  // a new tile every second for 3 minutes (jumps of ~1.1 km each)
+  for (let k = 0; k < 180; k++) { now += 1000; await ri.refresh(rfix(40.005 + k * 0.01, {speed: 0})); }
+  assert.ok(log.length <= 3 * MAX_PER_MIN, 'requests ' + log.length);
+  const times = []; now = 0; const log2 = [];
+  const r2 = createRoadInfo({now: () => now, fetcher: async (...a) => { times.push(now); return fakeOverpass(log2)(...a); }, maxTiles: 100});
+  for (let k = 0; k < 60; k++) { now += 500; await r2.refresh(rfix(40.005 + k * 0.01, {speed: 0})); }
+  for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= 4000, 'gap ' + (times[i] - times[i - 1]));
+});
+test('road data: Retry-After as seconds or HTTP date is respected', async () => {
+  assert.equal(retryAfterMs('120', 0), 120000);
+  assert.equal(retryAfterMs(new Date(Date.UTC(2026, 0, 1, 0, 3)).toUTCString(), Date.UTC(2026, 0, 1)), 180000);
+  assert.equal(retryAfterMs('garbage', 0), 0); assert.equal(retryAfterMs('99999', 0), 15 * 60000);
+  let now = Date.UTC(2026, 0, 1); const log = [];
+  const ri = createRoadInfo({now: () => now, endpoints: ['a', 'b'], fetcher: async u => { log.push(u); return {ok: false, status: 429, headers: {get: () => new Date(now + 600000).toUTCString()}}; }});
+  const f = rfix(40.0052);
+  await ri.refresh(f); now += 5 * 60000; await ri.refresh(f);
+  assert.equal(log.length, 1, 'still waiting: the date said 10 min');
+  now += 5 * 60000 + 1000; await ri.refresh(f); assert.equal(log.length, 2);
 });
