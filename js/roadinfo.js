@@ -1,7 +1,7 @@
 // Optional OpenStreetMap context. Missing, conflicting, conditional or stale data
 // is never guessed. Mapped signals/stop signs are landmarks, not instructions.
 import {SERVICES} from './config.js';
-import {hav} from './geo.js';
+import {hav, bearing} from './geo.js';
 import {matchPosition} from './nav/matching.js';
 
 export function parseSpeedLimit(value) {
@@ -22,6 +22,12 @@ function roadLimit(tags, heading, direction) {
   return parseSpeedLimit(tags.maxspeed);
 }
 const valid = p => Array.isArray(p) && p.length===2 && p.every(Number.isFinite) && Math.abs(p[0])<=90 && Math.abs(p[1])<=180;
+export const SIGN_TYPES = ['stop', 'traffic_signals', 'give_way'];
+// OSM direction for a sign node: 'forward' / 'backward' relative to the way it sits on, 'both', or null (unknown)
+function signDir(tags) {
+  const v = String(tags['traffic_signals:direction'] ?? tags.direction ?? '').trim().toLowerCase();
+  return v === 'forward' || v === 'backward' || v === 'both' ? v : null;
+}
 export function parseRoadInfo(data) {
   const roads=[], signs=[];
   for (const e of Array.isArray(data?.elements)? data.elements:[]) {
@@ -30,13 +36,86 @@ export function parseRoadInfo(data) {
       if (geometry.length>=2 && geometry.every(valid)) {
         // bounding box for a cheap distance pre-check in limitAt
         let s=90,w=180,n=-90,ea=-180; for (const [la,lo] of geometry) { s=Math.min(s,la); n=Math.max(n,la); w=Math.min(w,lo); ea=Math.max(ea,lo); }
-        roads.push({id:e.id,geometry,tags:e.tags||{},bbox:[s,w,n,ea]});
+        const nodes=Array.isArray(e.nodes)&&e.nodes.length===geometry.length?e.nodes:null;
+        roads.push({id:e.id,geometry,tags:e.tags||{},bbox:[s,w,n,ea],...(nodes?{nodes}:{})});
       }
-    } else if (e.type==='node' && ['stop','traffic_signals'].includes(e.tags?.highway) && valid([e.lat,e.lon])) {
-      signs.push({id:e.id,lat:e.lat,lon:e.lon,type:e.tags.highway});
+    } else if (e.type==='node' && SIGN_TYPES.includes(e.tags?.highway) && valid([e.lat,e.lon])) {
+      signs.push({id:e.id,lat:e.lat,lon:e.lon,type:e.tags.highway,dir:signDir(e.tags),allWay:e.tags.stop==='all'});
     }
   }
+  // Where a sign sits on a mapped way, record that way's direction of travel at the sign,
+  // so a 'forward'/'backward' sign can be checked against the route direction later.
+  const byId=new Map(signs.map(g=>[g.id,g]));
+  for (const r of roads) if (r.nodes) r.nodes.forEach((id,i)=>{
+    const g=byId.get(id); if (!g) return;
+    const a=r.geometry[Math.max(0,i-1)], b=r.geometry[Math.min(r.geometry.length-1,i+1)];
+    if (a[0]===b[0]&&a[1]===b[1]) return;
+    (g.ways ||= []).push({id:r.id,bearing:bearing(a,b),oneway:r.tags.oneway==='yes'?1:r.tags.oneway==='-1'?-1:0});
+  });
   return {roads,signs};
+}
+// Mapped signs that apply to a route, in route order. Pure: no network, no DOM.
+// A sign is kept only when it is close to the route line, sits on a way that runs along the
+// route (not a cross street), and its mapped direction (if any) matches the direction of travel.
+// Each result: {id, type, lat, lon, atM, direction: 'matches'|'unknown', allWay}.
+// Use createSignTracker(route).ahead(alongM, signs) during a drive; it caches each sign's position.
+export function signsOnRoute(route, signs, {maxOffM=12} = {}) {
+  const out=[];
+  for (const g of Array.isArray(signs)?signs:[]) {
+    const p=placeSign(route,g,maxOffM); if (p) out.push(p);
+  }
+  return mergeNearby(out.sort((a,b)=>a.atM-b.atM));
+}
+// a junction is often mapped with one signal node per approach; report one sign per type per 30 m
+const MERGE_M = 30;
+function mergeNearby(sorted) {
+  const out=[];
+  for (const g of sorted) {
+    const prev=out.findLast(o=>o.type===g.type);
+    if (prev && g.atM-prev.atM<=MERGE_M) { if (g.direction==='matches') prev.direction='matches'; continue; }
+    out.push({...g});
+  }
+  return out;
+}
+function placeSign(route,g,maxOffM) {
+  if (!g || !valid([g.lat,g.lon]) || !SIGN_TYPES.includes(g.type)) return null;
+  let m; try { m=matchPosition(route,[g.lat,g.lon]); } catch { return null; }
+  if (!m || !(m.distanceM<=maxOffM)) return null;
+  // a two-way road runs along the route in either orientation; a one-way road only in our direction
+  // (so the opposite carriageway of a divided road is not ours)
+  const along=w=>{
+    if (w.oneway) return delta(w.oneway>0?w.bearing:(w.bearing+180)%360,m.bearing)<=35;
+    const d=delta(w.bearing,m.bearing); return Math.min(d,180-d)<=35;
+  };
+  const ways=g.ways||[];
+  let direction='unknown';
+  if (ways.length) {
+    const mine=ways.filter(along);
+    if (!mine.length) return null;                       // on a cross street: applies to other traffic
+    if (g.dir==='forward'||g.dir==='backward') {
+      const w=mine[0], applies=g.dir==='forward'?w.bearing:(w.bearing+180)%360;
+      if (delta(applies,m.bearing)>60) return null;      // faces the other direction of travel
+      direction='matches';
+    } else if (g.dir==='both' || mine.some(w=>w.oneway)) direction='matches';
+  } else if (m.distanceM>Math.min(8,maxOffM)) return null;   // not on a known way: only right on the line
+  return {id:g.id,type:g.type,lat:g.lat,lon:g.lon,atM:m.alongM,direction,allWay:!!g.allWay};
+}
+export function createSignTracker(route, {maxOffM=12} = {}) {
+  const cache=new Map();       // sign id -> placed sign or null
+  return {
+    // signs between alongM-behindM and alongM+aheadM, nearest first, with distM from the car
+    ahead(alongM, signs, {aheadM=800, behindM=5} = {}) {
+      if (!Number.isFinite(alongM)) return [];
+      const res=[];
+      for (const g of Array.isArray(signs)?signs:[]) {
+        if (!cache.has(g.id)) cache.set(g.id, placeSign(route,g,maxOffM));
+        const p=cache.get(g.id);
+        if (p && p.atM>=alongM-behindM && p.atM<=alongM+aheadM) res.push({...p,distM:Math.max(0,p.atM-alongM)});
+      }
+      return mergeNearby(res.sort((a,b)=>a.atM-b.atM));
+    },
+    get size() { return cache.size; },
+  };
 }
 // metres outside a road's bounding box (0 inside); roads without a box are always checked
 function bboxGapM(road,p) {
@@ -88,15 +167,36 @@ export function tileQuery(keys) {
   let s = 90, w = 180, n = -90, e = -180;
   for (const k of keys) { const b = tileBox(k); s = Math.min(s, b[0]); w = Math.min(w, b[1]); n = Math.max(n, b[2]); e = Math.max(e, b[3]); }
   const pad = 0.0005, box = `(${(s - pad).toFixed(5)},${(w - pad).toFixed(5)},${(n + pad).toFixed(5)},${(e + pad).toFixed(5)})`;
-  return `[out:json][timeout:15];(way["highway"~"^(${ROAD_TYPES})$"]${box};node["highway"~"^(traffic_signals|stop)$"]${box};);out geom;`;
+  return `[out:json][timeout:15];(way["highway"~"^(${ROAD_TYPES})$"]${box};node["highway"~"^(traffic_signals|stop|give_way)$"]${box};);out geom;`;
 }
 
+// Nearest mapped road for a fix, for showing the car on the road when it is off the route.
+// Same safety rules as limitAt: good accuracy, heading-aligned, right direction on one-way roads,
+// and no other plausible road nearby (parallel roads -> null rather than a wrong road).
+// Returns {point:[lat,lon], roadId, distanceM} or null.
+export function snapToRoad(info, fix) {
+  if (!info || !fix || !valid([fix.lat,fix.lon]) || !Number.isFinite(fix.acc) || fix.acc<0 || fix.acc>25) return null;
+  const heading=Number.isFinite(fix.heading)&&fix.speed>=2 ? fix.heading:null;
+  const p=[fix.lat,fix.lon], maxM=Math.min(20,fix.acc+8);
+  const c=info.roads.filter(road=>bboxGapM(road,p)<=maxM).map(road=>{
+    const m=matchPosition(road,p,heading===null?{}:{heading});
+    const d=heading===null?0:delta(heading,m.bearing), o=road.tags.oneway;
+    const ok=heading===null || (Math.min(d,180-d)<=40 && !(o==='yes'&&d>90) && !(o==='-1'&&d<90));
+    return ok && m.snapped ? {point:m.snapped,roadId:road.id,distanceM:m.distanceM}:null;
+  }).filter(Boolean).sort((a,b)=>a.distanceM-b.distanceM);
+  const best=c[0];
+  if (!best || best.distanceM>maxM) return null;
+  if (c.some(x=>x.roadId!==best.roadId && x.distanceM<=best.distanceM+Math.max(5,fix.acc*0.5) && hav(x.point,best.point)>3)) return null;
+  return best;
+}
 // Retry-After is either seconds or an HTTP date; capped at 15 min so a bad header can't disable road data for the drive
 export function retryAfterMs(value, nowMs = Date.now()) {
   const v = String(value ?? '').trim(); if (!v) return 0;
   const ms = /^\d+(\.\d+)?$/.test(v) ? +v * 1000 : Date.parse(v) - nowMs;
   return Number.isFinite(ms) && ms > 0 ? Math.min(ms, 15 * 60000) : 0;
 }
+// the map layer only knows stop signs and signals; yields are available through signsNear/createSignTracker
+const mapped = g => g.type === 'stop' || g.type === 'traffic_signals';
 export function createRoadInfo({fetcher = fetch, now = Date.now, onUpdate = () => {}, endpoints = SERVICES.overpass, ttlMs = TILE_TTL_MS, maxTiles = MAX_TILES} = {}) {
   const tiles = new Map();            // key -> {data, at, used}
   const recent = [];                 // request times in the last minute
@@ -106,14 +206,43 @@ export function createRoadInfo({fetcher = fetch, now = Date.now, onUpdate = () =
     if (!fix || !valid([fix.lat, fix.lon])) return {limit: null, signs: []};
     const need = tilesAround(fix.lat, fix.lon), have = need.map(fresh);
     // a limit near a tile edge needs every tile around it; without them it would be a guess
-    if (have.some(t => !t)) return {limit: null, signs: have.filter(Boolean).flatMap(t => t.data.signs)};
+    if (have.some(t => !t)) return {limit: null, signs: have.filter(Boolean).flatMap(t => t.data.signs).filter(mapped)};
     const seen = new Set(), roads = [], signs = [];
     for (const t of have) {
       t.used = now();
       for (const r of t.data.roads) if (!seen.has('w' + r.id)) { seen.add('w' + r.id); roads.push(r); }
       for (const g of t.data.signs) if (!seen.has('n' + g.id)) { seen.add('n' + g.id); signs.push(g); }
     }
-    return {limit: limitAt({roads, signs}, fix, state), signs};
+    return {limit: limitAt({roads, signs}, fix, state), signs: signs.filter(mapped)};
+  }
+  // every cached sign (stop, signal, yield) in the tiles around a point, for createSignTracker
+  function signsNear(lat, lon, radiusM = 1000) {
+    if (!valid([lat, lon])) return [];
+    const seen = new Set(), out = [];
+    for (const k of tilesAround(lat, lon, radiusM)) {
+      const t = fresh(k); if (!t) continue;
+      for (const g of t.data.signs) if (!seen.has(g.id)) { seen.add(g.id); out.push(g); }
+    }
+    return out;
+  }
+  // snapToRoad with the cached tiles around the fix (null until they are all loaded)
+  function snap(fix) {
+    if (!fix || !valid([fix.lat, fix.lon])) return null;
+    const have = tilesAround(fix.lat, fix.lon).map(fresh);
+    if (have.some(t => !t)) return null;
+    const seen = new Set(), roads = [];
+    for (const t of have) for (const r of t.data.roads) if (!seen.has(r.id)) { seen.add(r.id); roads.push(r); }
+    return snapToRoad({roads}, fix);
+  }
+  // how trustworthy road data is at a point: 'ready' (all tiles fresh), 'partial', 'loading',
+  // 'retrying' (after a failure) or 'none'; ageMs is the oldest tile in use
+  function dataStatus(fix) {
+    if (!fix || !valid([fix.lat, fix.lon])) return {state: 'none', ageMs: null};
+    const have = tilesAround(fix.lat, fix.lon).map(fresh), got = have.filter(Boolean);
+    const ageMs = got.length ? Math.max(...got.map(t => now() - t.at)) : null;
+    if (got.length === have.length) return {state: 'ready', ageMs};
+    const state = now() < retryAt ? 'retrying' : ctl ? 'loading' : got.length ? 'partial' : 'none';
+    return {state, ageMs};
   }
   // what to fetch next: every missing tile around the car in one request; otherwise one tile ahead
   // (route if given, else heading), at most one look-ahead request per MIN_GAP_MS
@@ -166,7 +295,7 @@ export function createRoadInfo({fetcher = fetch, now = Date.now, onUpdate = () =
     if (keys) await fetchTiles(keys);
   }
   return {
-    current, refresh,
+    current, refresh, signsNear, snap, status: dataStatus,
     reset() { generation++; ctl?.abort(); ctl = null; tiles.clear(); failures = 0; retryAt = -Infinity; },
     get stats() { return {tiles: tiles.size, requests, failures, retryInMs: Math.max(0, retryAt - now())}; },
   };
