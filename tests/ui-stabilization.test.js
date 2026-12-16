@@ -30,3 +30,15 @@ test('missing saved address is honest and includes coordinates',()=>{
   assert.equal(placeAddress(p),'Address unavailable · 39.00000, -94.00000');
   assert.match(searchHome({cats:[],saved:[p],recent:[],gpsOff:false,tripsAt:()=>0}),/Address unavailable · 39\.00000, -94\.00000/);
 });
+
+import {upcomingTurns} from '../js/ui.js';
+test('upcoming turn list uses current accepted maneuver and relative distances',()=>{
+ const route={steps:[{type:'depart',atM:0,name:'Start'},{type:'turn',modifier:'right',name:'Main <Street>',atM:200},{type:'turn',modifier:'left',name:'Oak',atM:500},{type:'arrive',atM:900}]};
+ const html=upcomingTurns(route,{stepIndex:1},{reliable:true,availability:'ready',current:{distanceM:100}},'Home');
+ assert.doesNotMatch(html,/Start/);assert.match(html,/Main &lt;Street&gt;/);assert.match(html,/Oak/);assert.match(html,/Next · 350 ft/);assert.match(html,/Then · 0.2 mi/);assert.match(html,/Home/);
+});
+test('turn preview pauses rather than displays stale navigation',()=>{
+ const r={steps:[{type:'turn',name:'Old Road',atM:300}]};
+ const html=upcomingTurns(r,{stepIndex:0},{reliable:false,availability:'gps_lost',current:{distanceM:20}},'Home');
+ assert.match(html,/Directions paused/);assert.doesNotMatch(html,/Old Road/);
+});
