@@ -52,3 +52,10 @@ test('far-ahead off-route projections still accumulate reroute evidence',()=>{
   assert.deepEqual(s.reroute,{reason:'off_route'});
   assert.ok(s.alongM<50,'off-route projection must not advance route progress: '+s.alongM);
 });
+
+test('does not report arrival when route progress is near the end but GPS is outside the destination radius',()=>{
+  const nav=createNavigator(route,{arriveRadiusM:35,offRouteM:55});
+  const s=nav.update({lat:38.00195,lon:-93.99942,acc:5,speed:5,t:1000},1000);
+  assert.ok(s.remainingM<10,'test fix should be near route end: '+s.remainingM);
+  assert.equal(s.arrived,false,'being near the final route segment is not enough');
+});
