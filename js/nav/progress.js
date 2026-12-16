@@ -100,7 +100,7 @@ export function createNavigator(inputRoute, config = {}) {
       const reportedSpeed = finite(fix.speed) && fix.speed >= 0 ? fix.speed : 0;
       const plausibleSpeed = Math.max(80, reportedSpeed * 2 + 20);
       const maxAdvanceM = plausibleSpeed * Math.max(elapsedS, 0.25) + 30;
-      if (match.alongM - alongM > maxAdvanceM) {
+      if (match.distanceM <= cfg.offRouteM && match.alongM - alongM > maxAdvanceM) {
         rejectedJump = true;
         return snapshot(nowMs);
       }
