@@ -88,7 +88,7 @@ export function createNavigator(inputRoute, config = {}) {
       return snapshot(nowMs);
     }
 
-    const match = matchPosition(route, [fix.lat, fix.lon], {previousSegmentIndex: segIndex, preferForward: true});
+    const match = matchPosition(route, [fix.lat, fix.lon], {previousSegmentIndex: segIndex, preferForward: lastMatch != null});
     gps = 'ok';
 
     // Reject physically implausible forward jumps before they can move the
