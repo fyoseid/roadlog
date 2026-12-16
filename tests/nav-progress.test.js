@@ -42,3 +42,13 @@ test('follows the forward leg through an out-and-back U-turn',()=>{
   assert.ok(s.alongM>1900,'route progress should follow the return leg: '+s.alongM);
   assert.equal(s.routeState,'on_route');
 });
+
+test('far-ahead off-route projections still accumulate reroute evidence',()=>{
+  const nav=createNavigator(route,{offRouteM:30,offRouteFixes:3});
+  nav.update({lat:38,lon:-94,acc:5,speed:0,t:0},0);
+  let s;
+  for(let i=1;i<=3;i++) s=nav.update({lat:38.0015,lon:-94.002,acc:5,speed:15,t:i*1000},i*1000);
+  assert.equal(s.routeState,'off_route');
+  assert.deepEqual(s.reroute,{reason:'off_route'});
+  assert.ok(s.alongM<50,'off-route projection must not advance route progress: '+s.alongM);
+});
