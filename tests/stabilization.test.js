@@ -106,3 +106,26 @@ test('road data cache is rate-limited, expires and clears on reset',async()=>{
  now=62000;assert.equal(client.current(f,'on_route').limit,null);
  client.reset();assert.deepEqual(client.current(f,'on_route'),{limit:null,signs:[]});
 });
+
+test('vector basemap switches to raster on initialization failure or context loss', async()=>{
+  const {startVectorBasemap}=await import('../js/mapview.js');
+  let fallback=0,ready=0,removed=0;
+  const handlers={};
+  startVectorBasemap({loadStyle:async()=>({}),mount:()=>({getMaplibreMap:()=>({on:(event,fn)=>handlers[event]=fn})}),remove:()=>removed++,onReady:()=>ready++,onFallback:()=>fallback++});
+  await new Promise(r=>setImmediate(r));
+  handlers.load(); assert.equal(ready,1);
+  handlers.webglcontextlost(); handlers.webglcontextlost();
+  assert.equal(fallback,1);assert.equal(removed,1);
+  startVectorBasemap({loadStyle:async()=>{throw Error('offline')},mount:()=>{throw Error('must not mount')},remove:()=>removed++,onReady:()=>ready++,onFallback:()=>fallback++});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(fallback,2);assert.equal(ready,1);
+});
+test('vector basemap times out instead of hiding raster forever',async()=>{
+  const {startVectorBasemap}=await import('../js/mapview.js');
+  let fallback=0,mounted=false,resolve;
+  const pending=new Promise(r=>resolve=r);
+  startVectorBasemap({loadStyle:()=>pending,mount:()=>{mounted=true},remove:()=>{},onReady:()=>{},onFallback:()=>fallback++,timeoutMs:5});
+  await new Promise(r=>setTimeout(r,20));
+  resolve({});await new Promise(r=>setImmediate(r));
+  assert.equal(fallback,1);assert.equal(mounted,false);
+});

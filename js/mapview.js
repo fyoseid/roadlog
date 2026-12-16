@@ -7,19 +7,57 @@ const VECTOR_ATTR = '<a href="https://openfreemap.org">OpenFreeMap</a> · <a hre
 const hasWebGL = () => { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; } };
 const carSvg = '<svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#193d80" stroke="#fff" stroke-width="3"/><path d="M17 7l7 17-7-4-7 4z" fill="#fff"/></svg>';
 
+// One-way failover: never repeatedly initialize a failing WebGL context.
+export function startVectorBasemap({loadStyle, mount, remove, onReady, onFallback, timeoutMs=10000}) {
+  let layer=null, failed=false, ready=false;
+  const fail=()=>{
+    if(failed)return;
+    failed=true;clearTimeout(timer);
+    if(layer) { try { remove(layer); } catch {} }
+    onFallback();
+  };
+  const timer=setTimeout(fail,timeoutMs);
+  Promise.resolve().then(loadStyle).then(style=>{
+    if(failed)return;
+    layer=mount(style);
+    const gl=layer.getMaplibreMap();
+    const loaded=()=>{
+      if(failed||ready)return;
+      ready=true;clearTimeout(timer);onReady();
+    };
+    gl.on('load',loaded);
+    // An initial error may prevent load from ever firing. After load, a
+    // context loss still requires failover; individual tile errors can recover.
+    gl.on('error',()=>{if(!ready)fail();});
+    gl.on('webglcontextlost',fail);
+    if(gl.loaded?.())loaded();
+  }).catch(fail);
+  return {fail};
+}
+
 export function createMapView(el) {
   const container = typeof el === 'string' ? document.getElementById(el) : el;
   const map = L.map(container, {zoomControl: false}).setView([39.5, -98.35], 4);
   // base map: Roadlog's vector style when the phone supports it, else the classic OSM tiles (toned down in CSS)
-  const raster = () => { container.classList.add('raster'); L.tileLayer(SERVICES.tiles, {maxZoom: 19, attribution: ATTR}).addTo(map); };
+  // Keep a usable raster map visible while fetching and initializing WebGL.
+  // iOS can report WebGL support but lose the context during initialization
+  // or while navigating; don't leave a dead vector canvas over the map.
+  const raster = L.tileLayer(SERVICES.tiles, {maxZoom: 19, attribution: ATTR});
+  const showRaster = () => {
+    container.classList.add('raster');
+    if (!map.hasLayer(raster)) raster.addTo(map);
+  };
+  showRaster();
   let base = 'raster';
   if (window.L?.maplibreGL && window.maplibregl && hasWebGL()) {
-    base = 'vector';
-    roadlogStyle().then(style => {
-      const gl = L.maplibreGL({style, attribution: VECTOR_ATTR, interactive: false}).addTo(map);
-      gl.getMaplibreMap().on('error', e => console.warn('map style', e?.error?.message || e));
-    }).catch(() => { base = 'raster'; raster(); });
-  } else raster();
+    startVectorBasemap({
+      loadStyle: roadlogStyle,
+      mount: style => L.maplibreGL({style, attribution: VECTOR_ATTR, interactive: false}).addTo(map),
+      remove: gl => { if (map.hasLayer(gl)) map.removeLayer(gl); },
+      onReady: () => { base = 'vector'; container.classList.remove('raster'); map.removeLayer(raster); },
+      onFallback: () => { base = 'raster'; showRaster(); },
+    });
+  }
   let resultsLayer = null, resultMarkers = [], altLines = [], roadLayer = null;
   let me = null, acc = null, dest = null, routeCase = null, routeLine = null, doneLine = null, heading = 0, navMode = false;
 
