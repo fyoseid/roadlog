@@ -258,6 +258,7 @@ $('preview').addEventListener('click', e => {
 });
 
 /* ---------- driving ---------- */
+const ARRIVE_CONFIRM_M = 75; // raw fix within this of the route end (GPS error + entrance roads)
 // Navigator: js/nav/progress.js (ChatGPT) turns each fix into the NavState in docs/NAV-CONTRACT.md.
 async function startDrive(demo) {
   if (drive || !route || !dest) return; // guard: a second tap must not start a second trip
@@ -268,7 +269,7 @@ async function startDrive(demo) {
   const clock = demo ? () => sim.t : () => Date.now();
   const origin = {lat: +routeOrigin.ll[0].toFixed(5), lon: +routeOrigin.ll[1].toFixed(5), label: demo ? 'Demo start' : 'Your location'};
   drive = {demo, sim, hist, session: createSession({kind, route, dest, origin, clock}), route, gate: createRerouteGate({demo}),
-    nav: createNavigator(route, NAV), gps: 'ok', watch: null};
+    nav: createNavigator(route, NAV), gps: null, gotFix: false, arriveHits: 0, watch: null};
   for (const st of route.steps) st.said = {};
   mv.drawRoute(route); // only the chosen route while driving
   sheet(null); show('results', false);
@@ -277,13 +278,14 @@ async function startDrive(demo) {
   mv.setNavMode(true);
   if (demo) { show('simbar', true); setSimButtons(4); sim.start(); }
   else {
-    if (me) onDriveFix({...me, t: Date.now()});
+    // use the last real position only if it is recent; never invent one
+    if (me && Date.now() - me.t < 15000) onDriveFix(me); else setGps(drive.nav.update(null, Date.now()).gps);
     // GPS watchdog: notices when fixes stop arriving (tunnels, garages)
     const d = drive;
     d.watch = setInterval(() => { if (drive === d) setGps(d.nav.update(null, Date.now()).gps); }, 1000);
   }
   voice.say(routing.stepText(route.steps[0], dest.name));
-  mv.map.setView(demo ? route.geometry[0] : [me.lat, me.lon], 17);
+  mv.map.setView(!demo && me ? [me.lat, me.lon] : route.geometry[0], 17);
   try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
 }
 document.addEventListener('visibilitychange', async () => { if (drive && document.visibilityState === 'visible' && navigator.wakeLock) try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {} });
@@ -291,9 +293,10 @@ document.addEventListener('visibilitychange', async () => { if (drive && documen
 function setGps(state) {
   if (!drive || drive.gps === state) return;
   const was = drive.gps; drive.gps = state;
-  $('gpsnote').textContent = state === 'lost' ? 'GPS signal lost. Keep following the road; directions resume when it returns.' : state === 'weak' ? 'Weak GPS signal. Directions may lag.' : '';
+  $('gpsnote').textContent = !drive.gotFix && state !== 'ok' ? 'Waiting for GPS signal…' : state === 'lost' ? 'GPS signal lost. Keep following the road; directions resume when it returns.' : state === 'weak' ? 'Weak GPS signal. Directions may lag.' : '';
   show('gpsnote', state !== 'ok');
-  if (state === 'lost') { $('spd').textContent = '–'; if (!drive.lostSaid) voice.say('GPS signal lost'); drive.lostSaid = true; }
+  if (state === 'lost' || !drive.gotFix) $('spd').textContent = '–';
+  if (state === 'lost' && drive.gotFix) { if (!drive.lostSaid) voice.say('GPS signal lost'); drive.lostSaid = true; }
   if (state === 'ok') drive.lostSaid = false;   // say it once per outage, even if the state flickers weak/lost
   if (state === 'ok' && was === 'lost') toast('GPS signal is back', 2000);
 }
@@ -305,6 +308,7 @@ function onDriveFix(fix) {
   const live = drive.session.live();
   const now = drive.demo ? fix.t : Date.now();
   const st = drive.nav.update(fix, now);
+  if (st.gps === 'ok') drive.gotFix = true;
   setGps(st.gps);
   const p = [fix.lat, fix.lon];
   mv.setMe(p, null, live.heading);
@@ -313,7 +317,11 @@ function onDriveFix(fix) {
     const z = live.currentMs > 25 ? 15 : live.currentMs > 14 ? 16 : 17;
     if (mv.map.getZoom() !== z) mv.map.setView(p, z, {animate: true}); else mv.map.panTo(p, {animate: !drive.demo || drive.sim.x < 12, duration: .5});
   }
-  if (st.arrived) return arrive();
+  // Arrival: the navigator's route-progress check, confirmed by the raw position being near the
+  // route end or the destination pin on two fixes in a row (one GPS jump can't end the trip).
+  const nearEnd = hav(p, r.geometry[r.geometry.length - 1]) <= ARRIVE_CONFIRM_M || hav(p, [dest.lat, dest.lon]) <= NAV.arriveRadiusM;
+  drive.arriveHits = st.arrived && nearEnd ? drive.arriveHits + 1 : 0;
+  if (drive.arriveHits >= 2) return arrive();
   if (st.reroute) maybeReroute(p, Number.isFinite(fix.heading) ? fix.heading : live.heading);
   const step = st.step;
   ui.hud(hudEl, {step, next: st.nextStep, toTurn: st.toManeuverM, leftS: st.remainingS, remainingM: st.remainingM, live, demo: drive.demo, simX: drive.sim?.x || 1, hist: drive.hist, destName: dest.name});
@@ -426,4 +434,4 @@ $('okmodal').addEventListener('click', () => { show('modal', false); try { local
 store.load();
 startGps();
 // test hook
-window.roadlog = {get drive() { return drive; }, get route() { return route; }, get routeSet() { return routeSet; }, onDriveFix: f => onDriveFix(f), get S() { return S; }, map: mv.map, store, chooseDest};
+window.roadlog = {get drive() { return drive; }, get route() { return route; }, get routeSet() { return routeSet; }, onDriveFix: f => onDriveFix(f), startDrive: demo => startDrive(demo), get S() { return S; }, map: mv.map, store, chooseDest};

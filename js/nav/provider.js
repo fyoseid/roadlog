@@ -37,7 +37,14 @@ function convertRoute(raw, index) {
     const m = s.maneuver || {};
     const location = Array.isArray(m.location) ? [m.location[1], m.location[0]] : null;
     if (!validPoint(location)) continue;
-    const projected = matchPosition(route, location, {previousSegmentIndex: previousStepSegment, localWindow: 80, preferForward: true});
+    // A departure maneuver belongs to the route origin. On a loop or
+    // out-and-back route, its coordinate may also occur at the final segment;
+    // nearest-point matching with a forward tie-break would incorrectly place
+    // departure at the end. Anchor it explicitly, then match later maneuvers
+    // against the ordered route as usual.
+    const projected = m.type === 'depart'
+      ? {segmentIndex: 0, alongM: 0}
+      : matchPosition(route, location, {previousSegmentIndex: previousStepSegment, localWindow: 80, preferForward: true});
     previousStepSegment = projected.segmentIndex;
     const atM = Math.max(previousStepAtM, projected.alongM);
     previousStepAtM = atM;
