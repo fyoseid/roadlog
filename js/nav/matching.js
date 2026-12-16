@@ -45,9 +45,11 @@ export function matchPosition(route, position, options = {}) {
       const candidate = project(position, geometry[i], geometry[i + 1], i, cumM);
       const closer = !best || candidate.distanceM < best.distanceM - 0.01;
       const tiedButMoreContinuous = best && Math.abs(candidate.distanceM - best.distanceM) <= 0.01 &&
-        Number.isInteger(last) &&
-        (Math.abs(i - last) < Math.abs(best.segmentIndex - last) ||
-          (Math.abs(i - last) === Math.abs(best.segmentIndex - last) && i > best.segmentIndex));
+        (options.preferForward
+          ? i > best.segmentIndex
+          : Number.isInteger(last) &&
+            (Math.abs(i - last) < Math.abs(best.segmentIndex - last) ||
+              (Math.abs(i - last) === Math.abs(best.segmentIndex - last) && i > best.segmentIndex)));
       if (closer || tiedButMoreContinuous) best = candidate;
     }
     return best;
