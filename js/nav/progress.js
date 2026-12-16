@@ -102,7 +102,12 @@ export function createNavigator(inputRoute, config = {}) {
       return snapshot(nowMs);
     }
 
-    const match = matchPosition(route, [fix.lat, fix.lon], {previousSegmentIndex: segIndex, preferForward: lastMatch != null});
+    const heading = finite(fix.heading) ? fix.heading : finite(fix.course) ? fix.course : null;
+    const speed = finite(fix.speed) ? fix.speed : 0;
+    const match = matchPosition(route, [fix.lat, fix.lon], {
+      previousSegmentIndex: segIndex, preferForward: lastMatch != null,
+      ...(heading != null && speed >= 2 ? {heading} : {}),
+    });
     gps = 'ok';
 
     // Reject physically implausible forward jumps before they can move the
@@ -136,8 +141,6 @@ export function createNavigator(inputRoute, config = {}) {
 
     let reroute = null;
     if (offCount >= cfg.offRouteFixes) reroute = {reason: 'off_route'};
-    const heading = finite(fix.heading) ? fix.heading : finite(fix.course) ? fix.course : null;
-    const speed = finite(fix.speed) ? fix.speed : 0;
     if (heading != null && speed >= 2 && match.distanceM <= cfg.offRouteM) {
       const delta = Math.abs(((heading - match.bearing + 540) % 360) - 180);
       wrongCount = delta >= cfg.wrongWayAngleDeg ? wrongCount + 1 : 0;
