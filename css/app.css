@@ -271,3 +271,19 @@ body.driving .map-compass{z-index:650}
 .turn-row.turn-next span{color:#a9ccff}
 .turn-empty{color:#d9e4f2;padding:16px;font-size:14px}
 @media(max-height:480px){#turnPanel{max-height:20dvh}#turnToggle{min-height:40px}}
+
+.road-yield{width:25px;height:25px;display:block;filter:drop-shadow(0 1px 2px #14263d40)}
+#roadSignPanel{border-top:1px solid var(--line);margin-top:8px;padding-top:7px}
+#roadSignPanel:empty{display:none}
+.sign-panel-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px;color:var(--ink)}
+.sign-panel-head span,.sign-meta,.sign-empty{font-size:11px;color:var(--mute)}
+.sign-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:5px;padding:0;margin:6px 0 0;list-style:none}
+.sign-cards li{display:flex;align-items:center;gap:5px;background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:6px;min-width:0}
+.sign-cards .road-stop,.sign-cards .road-yield,.sign-cards .road-signal{flex:none}
+.sign-cards li div{min-width:0;line-height:1.2}
+.sign-cards li strong,.sign-cards li div span,.sign-cards li small{display:block;overflow-wrap:anywhere}
+.sign-cards li strong{font-size:11px;font-weight:700}
+.sign-cards li div span{font-size:12px;font-weight:750;margin-top:2px;color:var(--teal2)}
+.sign-cards li small{font-size:9px;color:var(--mute);margin-top:2px}
+.sign-meta,.sign-empty{margin:4px 0 0;line-height:1.3}
+@media(max-width:360px){.sign-cards li{padding:4px;gap:3px}.sign-cards .road-yield,.sign-cards .road-stop{width:20px;height:20px}}
