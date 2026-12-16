@@ -40,12 +40,8 @@ export function createNavigator(inputRoute, config = {}) {
   let lastFixAt = null, firstUpdateAt = null, lastMatch = null, gps = 'lost';
 
   function stepIndexAt(distance) {
-    let index = 0;
-    for (let i = 0; i < route.steps.length; i++) {
-      const at = route.steps[i].atM ?? route.steps[i].at ?? 0;
-      if (at <= distance) index = i; else break;
-    }
-    return index;
+    const future = route.steps.findIndex((item, i) => i > 0 && (item.atM ?? item.at ?? 0) > distance + 8);
+    return future >= 0 ? future : Math.max(0, route.steps.length - 1);
   }
 
   function snapshot(nowMs, reroute = null) {
@@ -59,7 +55,7 @@ export function createNavigator(inputRoute, config = {}) {
     const nextStep = route.steps[index + 1] || null;
     const atM = step ? (step.atM ?? step.at ?? 0) : route.distanceM;
     const toManeuverM = Math.max(0, atM - providerProgress);
-    const arrived = remainingM <= cfg.arriveRadiusM;
+    const arrived = remainingM <= cfg.arriveRadiusM || (remainingM < 25 && (lastMatch?.distanceM ?? Infinity) < 40);
     return {
       alongM: providerProgress, remainingM, remainingS,
       etaMs: finite(nowMs) ? nowMs + remainingS * 1000 : null,
@@ -67,7 +63,7 @@ export function createNavigator(inputRoute, config = {}) {
       snapped: lastMatch?.snapped || null,
       offsetM: lastMatch?.distanceM ?? null,
       segIndex: lastMatch?.segmentIndex ?? segIndex,
-      routeState: offCount >= cfg.offRouteFixes ? 'off_route' : lastMatch ? 'on_route' : 'uncertain',
+      routeState: offCount >= cfg.offRouteFixes ? 'off_route' : offCount > 0 || !lastMatch ? 'uncertain' : 'on_route',
       gps, arrived, reroute: arrived ? null : reroute,
     };
   }
