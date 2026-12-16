@@ -1,5 +1,4 @@
 // Integration: provider -> navigator, driven the way app.js drives it (config NAV, fixes + 1 s watchdog).
-// Assertions marked todo are known issues reported to the navigation engine owner; they run but don't fail the suite.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {routes} from '../js/routing.js';
@@ -28,7 +27,7 @@ test('progress, remaining distance, ETA and step countdown', async () => {
   assert.equal(t.stepIndex, 2); assert.ok(t.remainingM < s.remainingM);
 });
 
-test('progress is not held 12 m behind the car', {todo: 'alongM uses match - backtrackToleranceM even when moving forward'}, async () => {
+test('progress is not held 12 m behind the car', async () => {
   const nav = createNavigator(await R(), NAV);
   near(nav.update(fix(500, 0, 5, 0), 0).alongM, 500, 2, 'alongM');
 });
@@ -67,7 +66,7 @@ test('GPS loss after gpsLostS without fixes, recovery on the next fix', async ()
   assert.equal(back.gps, 'ok'); assert.equal(back.routeState, 'on_route');
 });
 
-test('steady weak fixes stay "weak" instead of flickering to "lost"', {todo: 'weak fixes do not refresh lastFixAt'}, async () => {
+test('steady weak fixes stay "weak" instead of flickering to "lost"', async () => {
   const nav = createNavigator(await R(), NAV);
   nav.update(fix(300, 0, 5, 0), 0);
   const seen = new Set();
@@ -75,7 +74,7 @@ test('steady weak fixes stay "weak" instead of flickering to "lost"', {todo: 'we
   assert.deepEqual([...seen], ['weak']);
 });
 
-test('no "lost" before gpsLostS has passed at the start of a drive', {todo: 'initial gps state is lost'}, async () => {
+test('no "lost" before gpsLostS has passed at the start of a drive', async () => {
   const nav = createNavigator(await R(), NAV);
   assert.notEqual(nav.update(null, 0).gps, 'lost');
 });
@@ -86,7 +85,7 @@ test('arrival at the end of the route, not before', async () => {
   assert.equal(nav.update(fix(1995, 0, 5, 1000), 1000).arrived, true);
 });
 
-test('maneuvers stay in route order on an out-and-back route', {todo: 'provider places maneuvers by global nearest point'}, async () => {
+test('maneuvers stay in route order on an out-and-back route', async () => {
   const ob = [...coords.slice(0, 11), ...coords.slice(0, 10).reverse()];
   const js = {code: 'Ok', routes: [{distance: 2000, duration: 200, geometry: {coordinates: ob}, legs: [{steps: [
     {maneuver: {location: ob[0], type: 'depart'}}, {maneuver: {location: ob[10], type: 'turn', modifier: 'uturn'}},
