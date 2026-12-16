@@ -79,6 +79,20 @@ test('missing or invalid GPS fixes cannot preserve a stale arrival state',()=>{
   assert.equal(fresh.arrived,true,'a fresh valid fix may confirm arrival again');
 });
 
+test('invalid and out-of-order GPS fixes downgrade stale GPS status until a fresh fix arrives',()=>{
+  const nav=createNavigator(route,{gpsLostS:10});
+  const good=nav.update({lat:38.001,lon:-94,acc:5,speed:5,t:1000},1000);
+  assert.equal(good.gps,'ok');
+  const malformed=nav.update({lat:91,lon:-94,acc:5,speed:5,t:2000},2000);
+  assert.equal(malformed.gps,'weak','malformed coordinates must not preserve GPS ok');
+  const stale=nav.update({lat:38.001,lon:-94,acc:5,speed:5,t:900},3000);
+  assert.equal(stale.gps,'weak','out-of-order fixes must not restore GPS ok');
+  const recovered=nav.update({lat:38.001,lon:-94,acc:5,speed:5,t:4000},4000);
+  assert.equal(recovered.gps,'ok','a fresh valid fix restores reliable GPS');
+  const lost=nav.update(null,15000);
+  assert.equal(lost.gps,'lost','the watchdog still expires from the last accepted fix');
+});
+
 test('weak GPS cannot leave a stale arrival state active',()=>{
   const nav=createNavigator(route,{arriveRadiusM:35});
   const atEnd=nav.update({lat:38.002,lon:-94,acc:5,speed:0,t:1000},1000);

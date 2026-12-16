@@ -1,6 +1,6 @@
 # Phase 2: Turn-by-turn guidance module
 
-Status: implementation in progress. This document describes the first isolated engine module; it does not authorize app integration or merging into Phase 1.
+Status: Phase 2 engine and app integration are present on `integration/phase2-complete` (based on Claude's `e412f7e` app commit). The independent audit's departure-prompt interruption remains a sign-off blocker; this is not a release approval.
 
 ## Ownership boundary
 
@@ -24,7 +24,7 @@ Default thresholds:
 
 Thresholds must satisfy `advanceM >= prepareM >= nowM >= 0`.
 
-By default, passing `context.speedMps` enables adaptive lead distances:
+By default, passing `context.speedMps` enables adaptive lead distances. The app should supply the latest reliable instantaneous GPS fix speed (`fix.speed`) when finite and non-negative; a filtered trip/session speed is a fallback only when the fix speed is unavailable. This avoids smoothing lag during abrupt speed changes:
 - Advance: speed × 35 seconds, clamped to 400–1400m.
 - Prepare: speed × 12 seconds, clamped to 150–500m.
 - Immediate: speed × 2.5 seconds, clamped to 35–100m.
@@ -55,27 +55,27 @@ A cue is emitted at most once per stage per maneuver. When one GPS update skips 
 - Guidance is paused unless `navState.gps === 'ok'`.
 - Guidance is paused when `navState.routeState` is `uncertain` or `off_route`.
 - A paused update does not consume the pending cue.
+- Malformed coordinates and out-of-order timestamped fixes downgrade GPS to `weak`; the last accepted position may remain available for display, but guidance pauses until a fresh valid fix arrives. The GPS-loss watchdog still expires from the last accepted fix.
 - `depart` steps are not announced by this scheduler; the app may provide a separate start-of-route prompt.
-- Arrival cue is emitted once when the upcoming step is `arrive` and is within `nowM`. The app must still respect Phase 1's arrival confirmation and end-trip logic.
+- Arrival cue is emitted once when the upcoming step is `arrive` and is within `nowM`. This is a guidance announcement, not trip completion. The navigator's `arrived` signal requires a fresh reliable fix, remaining route distance within `NAV.arriveRadiusM`, and GPS distance to the route geometry endpoint within the same radius. The app adds a separate confirmation gate: two consecutive fixes must also be within `ARRIVE_CONFIRM_M` (currently 75m) of the route endpoint or within `NAV.arriveRadiusM` of the destination pin. Both layers must pass before the trip ends. Keep these policies documented together when either threshold changes.
 
 ## Intended app integration
 
-The app should call `guidance.update(navState, {speedMps})` after each navigation progress update, using the latest reliable GPS speed when available. If `result.cue` is non-null, it can combine:
+The app should call `guidance.update(navState, {speedMps})` after each navigation progress update, using the latest reliable instantaneous GPS fix speed (`fix.speed`) when finite and non-negative. Filtered trip/session speed is a fallback only when fix speed is unavailable; otherwise omit speed and use fixed thresholds. If `result.cue` is non-null, it can combine:
 - the stage-specific phrase,
 - `routing.js`'s existing `stepText(result.cue.step, destinationName)`,
 - `routing.js`'s existing `spokenDist(result.cue.distanceM)`.
 
 The app should speak the returned cue immediately or discard it; do not queue a series of cues that may become stale as GPS updates arrive. On reroute, route replacement, navigation stop, or trip cancellation, call `guidance.reset()` or create a fresh guidance instance.
 
-## Not yet implemented
+## Integration status and remaining scope
 
-- App/voice integration and platform speech behavior.
-- Voice queue cancellation and interruption policy.
-- Dynamic thresholds based on speed and road context.
-- Maneuver countdown display and lane/highway-specific guidance.
-- Background audio and native iOS voice reliability.
+The app calls the guidance scheduler and instruction model through Claude's `js/speech.js` integration. The app owns speech wording, interruption/cancellation, HUD rendering, reroute lifecycle, and trip completion. The integration branch includes Claude's latest speech ownership adjustment at `e412f7e`; however, the audit's immediate-GPS-start scenario still needs explicit reproduction and sign-off before Phase 2 can be called complete.
 
-These remain separate tasks; this module does not claim that voice guidance is already active in the app.
+Still outside the current Phase 2 completion claim:
+- Native/background audio and iOS voice reliability.
+- Lane-level guidance and richer highway/intersection context.
+- Traffic-aware routing unless the selected provider explicitly supports it.
 
 
 ## Maneuver presentation model
