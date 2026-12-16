@@ -42,3 +42,16 @@ const near = drive.road.signsNear(fix.lat, fix.lon);
 const upcoming = drive.signs.ahead(st.alongM, near, {aheadM: 600});
 const roadData = drive.road.status(fix);   // show '–' plus "map data loading" when not 'ready'
 ```
+
+## Drawing the car on the road (added)
+
+| API | Purpose |
+|---|---|
+| `snapToRoad(info, fix)` | Nearest mapped road, or `null`. Same safety rules as speed limits: accuracy ≤ 25 m, within `min(20, acc + 8)` m, heading-aligned, right way on one-way roads. Returns `null` between two plausible parallel roads rather than guessing. |
+| `roadInfo.snap(fix)` | `snapToRoad` using cached tiles only. Never triggers a request. |
+| `markerPosition(navState, fix, roadSnap)` (`js/nav/display.js`) | Where to draw the car. Uses the route point when on route and the match is close. Otherwise uses the mapped road when one is confident, or the raw GPS position. Never snaps while GPS is weak or lost. Returns `{point, source: 'route'\|'road'\|'gps'}`. |
+
+Suggested use in `onDriveFix` (map drawing is ChatGPT's):
+`const pos = markerPosition(st, fix, st.routeState === 'on_route' ? null : drive.road.snap(fix)); mv.setMe(pos.point, null, live.heading);`
+
+This is display only. Navigation progress, off-route detection and trip distance still use the raw fixes.

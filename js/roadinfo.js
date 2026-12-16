@@ -170,6 +170,25 @@ export function tileQuery(keys) {
   return `[out:json][timeout:15];(way["highway"~"^(${ROAD_TYPES})$"]${box};node["highway"~"^(traffic_signals|stop|give_way)$"]${box};);out geom;`;
 }
 
+// Nearest mapped road for a fix, for showing the car on the road when it is off the route.
+// Same safety rules as limitAt: good accuracy, heading-aligned, right direction on one-way roads,
+// and no other plausible road nearby (parallel roads -> null rather than a wrong road).
+// Returns {point:[lat,lon], roadId, distanceM} or null.
+export function snapToRoad(info, fix) {
+  if (!info || !fix || !valid([fix.lat,fix.lon]) || !Number.isFinite(fix.acc) || fix.acc<0 || fix.acc>25) return null;
+  const heading=Number.isFinite(fix.heading)&&fix.speed>=2 ? fix.heading:null;
+  const p=[fix.lat,fix.lon], maxM=Math.min(20,fix.acc+8);
+  const c=info.roads.filter(road=>bboxGapM(road,p)<=maxM).map(road=>{
+    const m=matchPosition(road,p,heading===null?{}:{heading});
+    const d=heading===null?0:delta(heading,m.bearing), o=road.tags.oneway;
+    const ok=heading===null || (Math.min(d,180-d)<=40 && !(o==='yes'&&d>90) && !(o==='-1'&&d<90));
+    return ok && m.snapped ? {point:m.snapped,roadId:road.id,distanceM:m.distanceM}:null;
+  }).filter(Boolean).sort((a,b)=>a.distanceM-b.distanceM);
+  const best=c[0];
+  if (!best || best.distanceM>maxM) return null;
+  if (c.some(x=>x.roadId!==best.roadId && x.distanceM<=best.distanceM+Math.max(5,fix.acc*0.5) && hav(x.point,best.point)>3)) return null;
+  return best;
+}
 // Retry-After is either seconds or an HTTP date; capped at 15 min so a bad header can't disable road data for the drive
 export function retryAfterMs(value, nowMs = Date.now()) {
   const v = String(value ?? '').trim(); if (!v) return 0;
@@ -205,6 +224,15 @@ export function createRoadInfo({fetcher = fetch, now = Date.now, onUpdate = () =
       for (const g of t.data.signs) if (!seen.has(g.id)) { seen.add(g.id); out.push(g); }
     }
     return out;
+  }
+  // snapToRoad with the cached tiles around the fix (null until they are all loaded)
+  function snap(fix) {
+    if (!fix || !valid([fix.lat, fix.lon])) return null;
+    const have = tilesAround(fix.lat, fix.lon).map(fresh);
+    if (have.some(t => !t)) return null;
+    const seen = new Set(), roads = [];
+    for (const t of have) for (const r of t.data.roads) if (!seen.has(r.id)) { seen.add(r.id); roads.push(r); }
+    return snapToRoad({roads}, fix);
   }
   // how trustworthy road data is at a point: 'ready' (all tiles fresh), 'partial', 'loading',
   // 'retrying' (after a failure) or 'none'; ageMs is the oldest tile in use
@@ -267,7 +295,7 @@ export function createRoadInfo({fetcher = fetch, now = Date.now, onUpdate = () =
     if (keys) await fetchTiles(keys);
   }
   return {
-    current, refresh, signsNear, status: dataStatus,
+    current, refresh, signsNear, snap, status: dataStatus,
     reset() { generation++; ctl?.abort(); ctl = null; tiles.clear(); failures = 0; retryAt = -Infinity; },
     get stats() { return {tiles: tiles.size, requests, failures, retryInMs: Math.max(0, retryAt - now())}; },
   };
