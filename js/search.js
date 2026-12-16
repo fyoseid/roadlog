@@ -108,7 +108,7 @@ function fromOsm(e, center) {
 }
 function fromPhoton(f, center) {
   const p = f.properties || {}, [lon, lat] = f.geometry.coordinates;
-  const street = [p.housenumber, p.street].filter(Boolean).join(' ');
+  const street = [p.housenumber, p.street || (p.osm_key === 'highway' ? p.name : '')].filter(Boolean).join(' ');
   const locality = [p.city || p.town || p.village || p.district || p.county, p.state, p.postcode].filter(Boolean);
   const name = p.name || street || p.city || p.county || p.state || 'Unnamed place';
   const type = p.type || p.osm_value;
@@ -118,7 +118,7 @@ function fromPhoton(f, center) {
   return {
     id: `photon:${p.osm_type}${p.osm_id}`, name, lat, lon,
     category: business ? human(p.osm_value) : p.osm_key === 'highway' ? 'Street' : place ? human(p.osm_value || type) : human(type),
-    hasStreet: !!street, address: [street, ...locality, p.countrycode && p.countrycode !== 'US' ? p.country : ''].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i && x !== name).join(', '),
+    hasStreet: !!street, address: [street, ...locality, p.countrycode && p.countrycode !== 'US' ? p.country : ''].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(', '),
     distM: hav([center[0], center[1]], [lat, lon]), source: 'photon', place, poi: !!business,
   };
 }
@@ -131,7 +131,13 @@ export function rank(items, n, kind = 'text') {
   for (const r of items) {
     const dup = out.findIndex(o => norm(o.name) === norm(r.name) && hav([o.lat, o.lon], [r.lat, r.lon]) < 150);
     if (dup < 0) out.push(r);
-    else if ((r.hours && !out[dup].hours) || (r.address && !out[dup].address)) out[dup] = {...out[dup], ...r, distM: out[dup].distM};
+    else {
+      const old = out[dup];
+      const addr = r.hasStreet && !old.hasStreet || r.address && !old.address ? r : old;
+      // A POI with opening hours must not overwrite a verified street address.
+      out[dup] = {...old, hours: old.hours || r.hours, hoursRaw: old.hoursRaw || r.hoursRaw,
+        address: addr.address, hasStreet: addr.hasStreet, poi: old.poi || r.poi};
+    }
   }
   const exactPlace = out.filter(r => r.place && (norm(r.name) === n || n.startsWith(norm(r.name) + ' '))); // "Lawrence, Kansas" -> the city first
   const rest = out.filter(r => !exactPlace.includes(r));

@@ -23,7 +23,8 @@
     <button id="clear" class="iconbtn hide" aria-label="Clear search"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
     <button id="closeSearch" class="iconbtn hide" aria-label="Close search menu" title="Close search menu">Done</button>
   </div>
-  <div id="results" class="hide" role="listbox"></div>
+  <div id="results" class="hide" aria-label="Search results"></div>
+  <div id="buildVersion" class="build-version">Build 2.1-ui.1</div>
 </div>
 
 <div id="fabs">
@@ -41,6 +42,8 @@
 <div id="banner" class="hide" aria-live="polite">
   <div class="main"><svg id="arrow" viewBox="0 0 48 48" aria-hidden="true"></svg><div><div class="dist num" id="bdist"></div><div class="instr" id="binstr"></div></div></div>
   <div class="then hide" id="bthen"></div>
+  <button id="turnToggle" type="button" aria-expanded="false" aria-controls="turnPanel"><span>Upcoming turns</span><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  <section id="turnPanel" class="hide" aria-label="Upcoming route directions"><ol id="turnRows"></ol></section>
 </div>
 <div id="compass" class="map-compass" title="North-up map; travel heading when available" aria-label="Map compass"><svg viewBox="0 0 40 40" aria-hidden="true"><text x="20" y="9" text-anchor="middle" font-size="8" font-weight="bold" fill="#64748b">N</text><path d="M20 11 26 26 20 23 14 26Z" fill="#e2555c"/><path d="M20 29 14 26 20 23 26 26Z" fill="#64748b"/></svg><span id="headinglabel">N</span></div>
 <div id="road-sign-legend" class="hide">Mapped road signs · not live</div>
@@ -53,6 +56,7 @@
     <div id="eta"><div class="t num" id="nleft"></div><div class="s num" id="nsub"></div></div>
     <button id="endbtn">End</button>
   </div>
+  <div id="roadSignPanel" aria-label="Upcoming mapped road signs"></div>
   <div id="hud2"></div>
   <div id="routeinfo" class="hide" role="status"></div>
   <div id="gpsnote" class="hide" role="status"></div>

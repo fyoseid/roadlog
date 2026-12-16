@@ -6,6 +6,12 @@ import {stepText} from './routing.js';
 const X = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
 const closeBtn = '<button class="iconbtn" data-act="close" aria-label="Close">' + X + '</button>';
 const stat = (label, value) => `<div><span>${label}</span><strong class="num">${value}</strong></div>`;
+export function placeAddress(p) {
+  const sub = String(p?.sub || p?.address || '').trim();
+  if (sub) return sub;
+  return Number.isFinite(p?.lat) && Number.isFinite(p?.lon) ?
+    `Address unavailable · ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` : 'Address unavailable';
+}
 const demoChip = '<span class="chip">Demo drive</span>';
 
 // ---- turn arrows ----
@@ -50,7 +56,7 @@ export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, 
   const btns = route ? `<div class="btns">${startReal ? '<button class="primary" data-act="start"><svg width="20" height="20" viewBox="0 0 24 24" fill="#fff"><path d="M12 2 4.5 20.3l.7.7L12 18l6.8 3 .7-.7z"/></svg>Start</button>' : ''}<button class="ghost" data-act="demo">Demo drive</button></div>${gpsNote ? `<p class="fine">${gpsNote}</p>` : ''}` : '';
   const meta = [dest.category, fromM != null ? f.dist(fromM) + ' away' : ''].filter(Boolean).join(' · ');
   const back = dest.fromList ? '<button class="iconbtn" data-act="back" aria-label="Back to results"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' : '';
-  return `<button class="grab" type="button" aria-label="Swipe up to expand or down to collapse"></button><div class="head">${back}<div style="flex:1"><h2>${f.esc(dest.name)}</h2>${meta ? `<p class="sub">${f.esc(meta)}</p>` : ''}<p class="sub">${f.esc(dest.sub || 'Address unavailable')}</p>
+  return `<button class="grab" type="button" aria-label="Swipe up to expand or down to collapse"></button><div class="head">${back}<div style="flex:1"><h2>${f.esc(dest.name)}</h2>${meta ? `<p class="sub">${f.esc(meta)}</p>` : ''}<p class="sub">${f.esc(placeAddress(dest))}</p>
       ${dest.status ? `<p class="sub"><em class="${dest.status.open ? 'op' : 'cl'}" style="font-style:normal;font-weight:600">${f.esc(dest.status.text)}</em></p>` : ''}</div>
     <button class="iconbtn" data-act="save" aria-label="${saved ? 'Edit saved location' : 'Save and name this place'}" title="${saved?'Edit saved location':'Save location'}">${starIcon(saved)}</button>${closeBtn}</div>${top}${btns}${mem}`;
 }
@@ -82,6 +88,21 @@ export function hud(el, {model, live, demo, simX, hist, destName}) {
   }
   if (demo) h += `<span>${demoChip}</span>`;
   el.hud2.innerHTML = h;
+}
+
+// Read-only route preview. Do not calculate navigation progress or generate voice instructions.
+export function upcomingTurns(route, navState, model, destName) {
+  if (!model?.reliable || model?.availability !== 'ready') return '<li class="turn-empty">Directions paused. Upcoming turns return when your route and GPS are reliable.</li>';
+  const steps=route?.steps, start=navState?.stepIndex;
+  if (!Array.isArray(steps) || !Number.isInteger(start) || start<0 || start>=steps.length) return '<li class="turn-empty">No upcoming directions available.</li>';
+  const currentOffset=steps[start]?.atM ?? steps[start]?.at;
+  const currentDistance=model.current?.distanceM;
+  return steps.slice(start).map((step,i)=>{
+    const offset=step?.atM ?? step?.at;
+    const distance=Number.isFinite(currentDistance)&&Number.isFinite(currentOffset)&&Number.isFinite(offset)&&offset>=currentOffset ? currentDistance+offset-currentOffset : null;
+    const d=distance===null?'':distance===0?'Now':f.dist(distance,true);
+    return `<li class="turn-row${i===0?' turn-next':''}"><svg viewBox="0 0 48 48" aria-hidden="true">${arrowSvg(step)}</svg><div><span>${f.esc(i===0?'Next':'Then')}${d?' · '+f.esc(d):''}</span><strong>${f.esc(stepText(step,destName))}</strong></div></li>`;
+  }).join('');
 }
 
 // ---- trip report (after arriving, or opened from history) ----
@@ -184,13 +205,13 @@ function resultRow(r, i, visits) {
   const meta = r.category || '';
   return `<button class="res" data-pick="${i}">
     <span class="ic" style="background:${(colors[catIdFor(r.category)]||'#3677f5')}18">${icon(catIdFor(r.category))}</span>
-    <span class="tx"><b>${f.esc(r.name)}</b><small>${f.esc(meta)}</small>${r.address ? `<small>${f.esc(r.address)}</small>` : '<small>Address unavailable</small>'}
+    <span class="tx"><b>${f.esc(r.name)}</b><small>${f.esc(meta)}</small><small>${f.esc(placeAddress(r))}</small>
       ${r.status || v ? `<small class="st">${r.status ? `<em class="${r.status.open ? 'op' : 'cl'}">${f.esc(r.status.text)}</em>` : ''}${v ? `<em class="hv">${v} past trip${v > 1 ? 's' : ''}</em>` : ''}</small>` : ''}</span>
     <span class="dm num">${r.distM != null ? f.dist(r.distM) : ''}</span></button>`;
 }
 
 export function searchHome({cats, saved, recent, gpsOff, manual, tripsAt}) {
-  const place = p => `<button class="res" data-place="${f.esc(JSON.stringify({id:p.id || '',originalName:p.originalName || p.name,name: p.name, sub: p.sub || '', lat: p.lat, lon: p.lon, category: p.category || ''}))}"><span class="ic">${p.star ? starIcon(true) : clockIcon}</span><span class="tx"><b>${f.esc(p.name)}</b>${p.sub ? `<small>${f.esc(p.sub)}</small>` : ''}${tripsAt(p) ? `<small class="st"><em class="hv">${tripsAt(p)} past trip${tripsAt(p) > 1 ? 's' : ''}</em></small>` : ''}</span></button>`;
+  const place = p => `<button class="res" data-place="${f.esc(JSON.stringify({id:p.id || '',originalName:p.originalName || p.name,name: p.name, sub: p.sub || '', hasStreet: p.hasStreet === true, lat: p.lat, lon: p.lon, category: p.category || ''}))}"><span class="ic">${p.star ? starIcon(true) : clockIcon}</span><span class="tx"><b>${f.esc(p.name)}</b><small>${f.esc(placeAddress(p))}</small>${tripsAt(p) ? `<small class="st"><em class="hv">${tripsAt(p)} past trip${tripsAt(p) > 1 ? 's' : ''}</em></small>` : ''}</span></button>`;
   return `<button class="res savehere" data-act="savehere"><span class="ic theme-violet">${starIcon(true)}</span><span class="tx"><b>Save current location</b><small>${gpsOff?'Save map center instead':'Give this spot a custom name'}</small></span></button><div class="chips">${cats.slice(0, 12).map(c => `<button class="chipbtn" data-cat="${c.id}">${icon(c.id)}${f.esc(c.chip)}</button>`).join('')}</div>
     ${gpsOff ? `<div class="note">${manual ? 'Searching from the point you picked.' : 'Location is off, so searches use the map center. Long-press the map to set where you are.'}</div>` : ''}
     ${saved.length ? `<div class="note">Saved</div>${saved.map(p => place({...p, star: true})).join('')}` : ''}
@@ -199,7 +220,7 @@ export function searchHome({cats, saved, recent, gpsOff, manual, tripsAt}) {
 }
 
 export function searchLive({q, cats, saved=[], items, loading, error, more, source, visits}) {
-  return `${saved.map(p=>`<button class="res" data-place="${f.esc(JSON.stringify(p))}"><span class="ic theme-violet">${starIcon(true)}</span><span class="tx"><b>${f.esc(p.name)}</b><small>${f.esc(p.sub||'Saved location')}</small></span></button>`).join('')}${cats.map(c => `<button class="res" data-cat="${c.id}"><span class="ic">${icon(c.id)}</span><span class="tx"><b>${f.esc(c.label)}</b><small>Nearby, closest first</small></span></button>`).join('')}
+  return `${saved.map(p=>`<button class="res" data-place="${f.esc(JSON.stringify(p))}"><span class="ic theme-violet">${starIcon(true)}</span><span class="tx"><b>${f.esc(p.name)}</b><small>${f.esc(placeAddress(p))}</small></span></button>`).join('')}${cats.map(c => `<button class="res" data-cat="${c.id}"><span class="ic">${icon(c.id)}</span><span class="tx"><b>${f.esc(c.label)}</b><small>Nearby, closest first</small></span></button>`).join('')}
     ${items.map((r, i) => resultRow(r, i, visits)).join('')}
     ${loading ? `<div class="note load"><span class="spin"></span>${items.length ? 'Finding more nearby…' : 'Searching…'}</div>` : ''}
     ${!loading && error && !items.length ? '<div class="note">Search isn\'t reachable right now. <button class="link" data-act="retry">Try again</button></div>' : ''}

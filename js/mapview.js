@@ -1,11 +1,35 @@
 // Everything Leaflet: the main map, markers, the route line and the small report map.
 import {SERVICES} from './config.js';
 import {roadlogStyle} from './mapstyle.js';
+import {signVisual} from './road-sign-ui.js';
 
 const ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · <a href="https://project-osrm.org">OSRM</a> · <a href="https://photon.komoot.io">Photon</a>';
 const VECTOR_ATTR = '<a href="https://openfreemap.org">OpenFreeMap</a> · <a href="https://www.openmaptiles.org/">OpenMapTiles</a> · ' + ATTR;
 const hasWebGL = () => { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; } };
 const carSvg = '<svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#193d80" stroke="#fff" stroke-width="3"/><path d="M17 7l7 17-7-4-7 4z" fill="#fff"/></svg>';
+
+// The engine's optional display capability is loaded only when the stacked engine is present.
+// A standalone UI draft or a failed module load can still draw the raw GPS position.
+export async function loadMarkerSelector(engine, load = () => import('./nav/display.js')) {
+  if (typeof engine?.snapToRoad !== 'function') return null;
+  try {
+    const mod = await load();
+    return typeof mod?.markerPosition === 'function' ? mod.markerPosition : null;
+  } catch { return null; }
+}
+
+// Presentation only: do not feed the chosen point back into navigation or trip recording.
+export function driveMarkerPoint(state, fix, road, select, demo = false) {
+  const valid = point => Array.isArray(point) && point.length === 2 &&
+    Number.isFinite(point[0]) && Math.abs(point[0]) <= 90 &&
+    Number.isFinite(point[1]) && Math.abs(point[1]) <= 180;
+  const raw = [fix?.lat, fix?.lon];
+  if (!valid(raw)) return null;
+  if (state?.gps !== 'ok' || !state.fixAccepted || typeof select !== 'function') return raw;
+  const roadSnap = !demo && state.routeState !== 'on_route' ? (road?.snap?.(fix) ?? null) : null;
+  const point = select(state, fix, roadSnap)?.point;
+  return valid(point) ? point : raw;
+}
 
 // One-way failover: never repeatedly initialize a failing WebGL context.
 export function startVectorBasemap({loadStyle, mount, remove, onReady, onFallback, timeoutMs=10000}) {
@@ -81,9 +105,9 @@ export function createMapView(el) {
       if (!signs?.length) return;
       roadLayer=L.layerGroup().addTo(map);
       for (const sign of signs) {
-        const stop=sign.type==='stop';
-        const html=stop?'<span class="road-stop">STOP</span>':'<span class="road-signal"><i></i><i></i><i></i></span>';
-        L.marker([sign.lat,sign.lon],{interactive:false,keyboard:false,title:stop?'Mapped stop sign':'Mapped traffic signal (not live)',icon:L.divIcon({className:'road-symbol',html,iconSize:[26,26],iconAnchor:[13,13]})}).addTo(roadLayer);
+        const visual=signVisual(sign.type);
+        if(!visual || !Number.isFinite(sign.lat)||!Number.isFinite(sign.lon)) continue;
+        L.marker([sign.lat,sign.lon],{interactive:false,keyboard:false,title:'Mapped '+visual.label.toLowerCase()+' (not live)',icon:L.divIcon({className:'road-symbol',html:visual.html,iconSize:[28,28],iconAnchor:[14,14]})}).addTo(roadLayer);
       }
     },
     clearMe() { if (me) map.removeLayer(me); if (acc) map.removeLayer(acc); me = acc = null; },
