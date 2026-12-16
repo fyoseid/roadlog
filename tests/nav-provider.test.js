@@ -47,7 +47,7 @@ test('keeps maneuver positions in route traversal order on a double-back geometr
    {distance:200,duration:40,maneuver:{type:'turn',location:[-94,38]}}
   ]}]};
  globalThis.fetch=async()=>({ok:true,json:async()=>({code:'Ok',routes:[doubled]})});
- try{const set=await provider.route({origin:[38,-94],destination:[38,-94],alternatives:false});const ats=set.routes[0].steps.map(s=>s.atM);assert.ok(ats.every((v,i)=>i===0||v>=ats[i-1]));assert.ok(ats[2]>ats[1]);}
+ try{const set=await provider.route({origin:[38,-94],destination:[38,-94],alternatives:false});const ats=set.routes[0].steps.map(s=>s.atM);assert.equal(ats[0],0,'departure must be anchored at the route origin');assert.ok(ats.every((v,i)=>i===0||v>=ats[i-1]));assert.ok(ats[1]>ats[0]);assert.ok(ats[2]>ats[1]);}
  finally{globalThis.fetch=original;}
 });
 test('maps unrecognized maneuver types to a supported contract type',async()=>{
