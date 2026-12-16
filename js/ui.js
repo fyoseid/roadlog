@@ -90,6 +90,21 @@ export function hud(el, {model, live, demo, simX, hist, destName}) {
   el.hud2.innerHTML = h;
 }
 
+// Read-only route preview. Do not calculate navigation progress or generate voice instructions.
+export function upcomingTurns(route, navState, model, destName) {
+  if (!model?.reliable || model?.availability !== 'ready') return '<li class="turn-empty">Directions paused. Upcoming turns return when your route and GPS are reliable.</li>';
+  const steps=route?.steps, start=navState?.stepIndex;
+  if (!Array.isArray(steps) || !Number.isInteger(start) || start<0 || start>=steps.length) return '<li class="turn-empty">No upcoming directions available.</li>';
+  const currentOffset=steps[start]?.atM ?? steps[start]?.at;
+  const currentDistance=model.current?.distanceM;
+  return steps.slice(start).map((step,i)=>{
+    const offset=step?.atM ?? step?.at;
+    const distance=Number.isFinite(currentDistance)&&Number.isFinite(currentOffset)&&Number.isFinite(offset)&&offset>=currentOffset ? currentDistance+offset-currentOffset : null;
+    const d=distance===null?'':distance===0?'Now':f.dist(distance,true);
+    return `<li class="turn-row${i===0?' turn-next':''}"><svg viewBox="0 0 48 48" aria-hidden="true">${arrowSvg(step)}</svg><div><span>${f.esc(i===0?'Next':'Then')}${d?' · '+f.esc(d):''}</span><strong>${f.esc(stepText(step,destName))}</strong></div></li>`;
+  }).join('');
+}
+
 // ---- trip report (after arriving, or opened from history) ----
 export function report(t, {before, fromHistory}) {
   const demo = t.kind === 'demo', D = tripDuration(t);
