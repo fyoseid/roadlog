@@ -68,3 +68,18 @@ test('weak GPS cannot leave a stale arrival state active',()=>{
   assert.equal(weak.gps,'weak');
   assert.equal(weak.arrived,false);
 });
+
+test('recomputes invalid cumulative geometry instead of accepting corrupt route progress',()=>{
+  const broken={...route,cumM:[0,999,1]};
+  const nav=createNavigator(broken);
+  const s=nav.update({lat:38.001,lon:-94,acc:5,speed:5,t:1000},1000);
+  assert.ok(Math.abs(s.alongM-111)<1,'alongM should use measured geometry: '+s.alongM);
+});
+test('rejects malformed route coordinates at navigator creation',()=>{
+  assert.throws(()=>createNavigator({...route,geometry:[[38,-94],[91,-94]]}),/invalid coordinate/);
+});
+test('negative route duration is normalized to zero',()=>{
+  const nav=createNavigator({...route,durationS:-20});
+  const s=nav.update({lat:38.001,lon:-94,acc:5,speed:5,t:1000},1000);
+  assert.equal(s.remainingS,0);
+});
