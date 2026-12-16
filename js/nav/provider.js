@@ -72,7 +72,9 @@ export async function route({origin, destination, alternatives = true, heading, 
   // OSRM's integer is the number of alternatives in addition to the primary route.
   const altParam = alternatives ? Math.max(0, maxRoutes - 1) : false;
   const coords = [origin, destination].map(([lat, lon]) => `${lon},${lat}`).join(';');
-  const url = `${SERVICES.router}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${altParam}`;
+  const headingParam = Number.isFinite(heading)
+    ? `&bearings=${encodeURIComponent(`${Math.round(((heading % 360) + 360) % 360)},45;`)}` : '';
+  const url = `${SERVICES.router}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${altParam}${headingParam}`;
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; controller.abort(); }, SERVICES.timeoutMs || 10000);
