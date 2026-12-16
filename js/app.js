@@ -202,7 +202,7 @@ async function runSearch(v, mode, idx = 0, centerOverride) {
 async function fillAddresses(ctl) {
   for (const r of S.items.slice(0, 8)) {
     if (r.hasStreet || ctl.signal.aborted || S.ctl!==ctl) continue;
-    if (addrCache.has(r.id)) { r.address = addrCache.get(r.id); continue; }
+    if (addrCache.has(r.id)) { r.address = addrCache.get(r.id); r.hasStreet=true; continue; }
     try { const address = await search.reverse(r, ctl.signal); if(address&&!ctl.signal.aborted){r.address=address;r.hasStreet=true;addrCache.set(r.id,address);} } catch {}
   }
   if (!ctl.signal.aborted && S.ctl === ctl) (S.mode === 'list' ? listRender() : liveRender());
@@ -210,7 +210,7 @@ async function fillAddresses(ctl) {
 
 function openList(v) {
   show('results', false); q.blur();
-  if (S.q === v && S.items.length && !S.loading && (S.intent?.kind!=='address' || S.items.some(r=>r.hasStreet))) { S.mode = 'list'; listRender(); showMarkers(true); }
+  if (S.q === v && S.items.length && !S.loading && (S.intent?.kind!=='address' || S.items.some(r=>r.hasStreet))) { cancelSearch(); S.mode = 'list'; listRender(); showMarkers(true); }
   else runSearch(v, 'list');
   sheet('list');
 }
@@ -288,11 +288,11 @@ async function chooseDest(d) {
   if(drive)return;
   cancelSearch(); addressReq?.abort();
   show('results',false); q.blur(); dest = d; routeError = null;
-  if(!d.sub || d.hasStreet===false) {
+  if(!d.sub || d.hasStreet!==true) {
     const a=addressReq=new AbortController();
     search.reverse(d,a.signal,true).then(addr=>{
       if(dest!==d||a.signal.aborted||!addr)return;
-      d.sub=addr; d.hasStreet=true; places.addRecent(d);
+      d.sub=addr; d.hasStreet=true; places.addRecent(d); places.updateSavedAddress(d,addr);
       if(!drive && sheetOpen==='preview' && !routeReq?.signal.aborted)renderPreview();
     }).catch(()=>{});
   }
@@ -532,9 +532,9 @@ function openSave(p) {
   $('saveName').value=old?.name || (p.name==='Dropped pin'||p.name==='Current location'?'':p.name);
   $('saveAddress').textContent=p.sub || 'Address unavailable · '+p.lat.toFixed(5)+', '+p.lon.toFixed(5);
   show('saveRemove',!!old); show('saveDialog',true); $('saveName').focus();
-  if(!p.sub||p.hasStreet===false){
+  if(!p.sub||p.hasStreet!==true){
     const c=saveCtl=new AbortController();
-    search.reverse(p,c.signal,true).then(addr=>{if(saveCtl===c&&!c.signal.aborted&&saving&&addr){saving.sub=addr;$('saveAddress').textContent=addr;}}).catch(()=>{});
+    search.reverse(p,c.signal,true).then(addr=>{if(saveCtl===c&&!c.signal.aborted&&saving&&addr){saving.sub=addr;saving.hasStreet=true;$('saveAddress').textContent=addr;}}).catch(()=>{});
   }
 }
 function closeSave(){saveCtl?.abort();saveCtl=null;saving=null;show('saveDialog',false);}
@@ -548,7 +548,7 @@ $('saveForm').addEventListener('submit',e=>{e.preventDefault();if(!saving)return
   const name=$('saveName').value.trim();
   const p=saving;
   if(!places.saveNamed(p,name)){toast('Could not save location. Check the name or storage.');return;}
-  if(dest&&((p.id&&p.id===dest.id)||hav([p.lat,p.lon],[dest.lat,dest.lon])<25)){dest.name=name;dest.sub=p.sub||dest.sub;q.value=name;renderPreview();}
+  if(dest&&((p.id&&p.id===dest.id)||hav([p.lat,p.lon],[dest.lat,dest.lon])<25)){dest.name=name;dest.sub=p.sub||dest.sub;dest.hasStreet=p.hasStreet||dest.hasStreet;q.value=name;renderPreview();}
   else home();
   closeSave();toast('Location saved');
 });
@@ -586,6 +586,11 @@ let seen = false; try { seen = localStorage.getItem('roadlog.seenNote') === '1';
 if (!seen) show('modal', true);
 $('okmodal').addEventListener('click', () => { show('modal', false); try { localStorage.setItem('roadlog.seenNote', '1'); } catch (e) {} });
 store.load();
+fetch('./build.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(b=>{
+  if(b && /^[a-f0-9]{40}$/.test(b.commit)) {
+    const el=$('buildVersion'); el.textContent='Build '+b.commit.slice(0,7); el.title=b.commit;
+  }
+}).catch(()=>{});
 startGps();
 // test hook
 window.roadlog = {get drive() { return drive; }, get route() { return route; }, get routeSet() { return routeSet; }, onDriveFix: f => onDriveFix(f), get model() { return drive?.model; }, startDrive: demo => startDrive(demo), get S() { return S; }, map: mv.map, store, chooseDest};
