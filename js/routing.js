@@ -1,10 +1,10 @@
 // Search and routing against public OpenStreetMap services, plus spoken/written turn instructions.
-import {SERVICES, NAV} from './config.js';
-import {compass, hav} from './geo.js';
+import {SERVICES} from './config.js';
+import {compass} from './geo.js';
+import * as provider from './nav/provider.js';
 
-// Routing (OSRM today). Produces RouteSets in the shape proposed in docs/NAV-CONTRACT.md.
-// When ChatGPT's js/nav/provider.js lands, the fetch/parse half of this file moves there and
-// only the wording (stepText, spokenDist) stays here.
+// Routing: thin wrappers over js/nav/provider.js (OSRM fetch, checks and conversion live there),
+// plus the wording of turn instructions (stepText, spokenDist).
 const fail = (code, msg) => Object.assign(new Error(msg || code), {code});
 
 async function getJson(url, signal) {
@@ -23,67 +23,15 @@ async function getJson(url, signal) {
   } finally { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); }
 }
 
-const TYPES = {'depart': 'depart', 'arrive': 'arrive', 'turn': 'turn', 'new name': 'continue', 'continue': 'continue', 'merge': 'merge',
-  'on ramp': 'on_ramp', 'off ramp': 'off_ramp', 'fork': 'fork', 'roundabout': 'roundabout', 'rotary': 'roundabout', 'roundabout turn': 'turn',
-  'exit roundabout': 'exit_roundabout', 'exit rotary': 'exit_roundabout', 'end of road': 'end_of_road', 'notification': 'continue', 'use lane': 'continue'};
-const MODS = {'left': 'left', 'slight left': 'slight_left', 'sharp left': 'sharp_left', 'right': 'right', 'slight right': 'slight_right',
-  'sharp right': 'sharp_right', 'straight': 'straight', 'uturn': 'uturn'};
-const okPt = c => Array.isArray(c) && c.length >= 2 && isFinite(c[0]) && isFinite(c[1]) && Math.abs(c[1]) <= 90 && Math.abs(c[0]) <= 180;
-
-// check an OSRM answer before trusting it
-export function validateOsrm(js) {
-  if (!js || typeof js !== 'object') throw fail('bad_response', 'empty');
-  if (js.code === 'NoRoute' || js.code === 'NoSegment') throw fail('no_route', js.code);
-  if (js.code !== 'Ok' || !Array.isArray(js.routes) || !js.routes.length) throw fail('bad_response', js.code || 'no routes');
-  for (const r of js.routes) {
-    const g = r?.geometry?.coordinates;
-    if (!Array.isArray(g) || g.length < 2 || !g.every(okPt)) throw fail('bad_response', 'geometry');
-    if (!(r.distance >= 0) || !(r.duration >= 0) || !Array.isArray(r.legs)) throw fail('bad_response', 'numbers');
-    for (const l of r.legs) if (!Array.isArray(l.steps) || !l.steps.every(s => s?.maneuver && okPt(s.maneuver.location))) throw fail('bad_response', 'steps');
-  }
-  return js;
-}
-
-// OSRM route -> contract Route (plus the older field names the app and demo drive still read)
-export function fromOsrm(r, i) {
-  const geometry = r.geometry.coordinates.map(c => [c[1], c[0]]);
-  const cumM = [0];
-  for (let k = 1; k < geometry.length; k++) cumM.push(cumM[k - 1] + hav(geometry[k - 1], geometry[k]));
-  let s = 90, w = 180, n = -90, e = -180;
-  for (const [la, lo] of geometry) { s = Math.min(s, la); n = Math.max(n, la); w = Math.min(w, lo); e = Math.max(e, lo); }
-  // place each maneuver on the line by walking forward to its nearest vertex
-  let from = 0;
-  const steps = r.legs.flatMap(l => l.steps).map((st, index) => {
-    const loc = [st.maneuver.location[1], st.maneuver.location[0]];
-    let best = from, bestD = Infinity;
-    for (let k = from; k < geometry.length; k++) { const d = hav(loc, geometry[k]); if (d < bestD) { bestD = d; best = k; } if (d > bestD + 2000) break; }
-    from = best;
-    const type = TYPES[st.maneuver.type] || 'continue';
-    const modifier = st.maneuver.modifier ? (MODS[st.maneuver.modifier] || null) : null;
-    return {index, type: modifier === 'uturn' && type === 'continue' ? 'turn' : type, modifier, location: loc, atM: cumM[best],
-      distanceM: st.distance, durationS: st.duration, name: st.name || '', ref: st.ref || '', destinations: st.destinations || '', exits: st.exits || '',
-      roundaboutExit: st.maneuver.exit ?? null, bearingAfter: st.maneuver.bearing_after ?? null,
-      // legacy names (sim.js, current progress code): remove once js/nav/* takes over
-      at: cumM[best], dist: st.distance, dur: st.duration, mod: st.maneuver.modifier, said: {}};
-  });
-  const route = {id: 'r' + i, provider: 'osrm', trafficAware: false, distanceM: r.distance, durationS: r.duration,
-    summary: r.legs.map(l => l.summary).filter(Boolean).join(', '), geometry, cumM, bounds: [[s, w], [n, e]], steps,
-    // legacy names
-    coords: geometry, cum: cumM, distance: r.distance, duration: r.duration, lastI: 0};
-  return route;
-}
-
-// RouteSet: best route first, then alternatives the provider offers (the public OSRM demo usually gives none)
-export async function routes(from, to, {alternatives = true, signal, tries = 2} = {}) {
-  const url = `${SERVICES.router}${from[1].toFixed(6)},${from[0].toFixed(6)};${to[1].toFixed(6)},${to[0].toFixed(6)}?overview=full&geometries=geojson&steps=true${alternatives ? '&alternatives=3' : ''}`;
+// RouteSet from the navigation provider (js/nav/provider.js, ChatGPT), with one retry on
+// network trouble. Best route first, then any alternatives the provider offers.
+export async function routes(from, to, {alternatives = true, signal, tries = 2, heading} = {}) {
   let err;
   for (let i = 0; i < tries; i++) {
-    try {
-      const js = validateOsrm(await getJson(url, signal));
-      return {routes: js.routes.slice(0, NAV.maxAlternatives || 3).map(fromOsrm), origin: from, destination: to, requestedAt: Date.now()};
-    } catch (e) {
+    try { return await provider.route({origin: from, destination: to, alternatives, heading, signal}); }
+    catch (e) {
       err = e;
-      if (['aborted', 'no_route', 'bad_response'].includes(e.code)) break;
+      if (!['network', 'timeout'].includes(e.code) || signal?.aborted) break;
       await new Promise(r => setTimeout(r, 800));
     }
   }

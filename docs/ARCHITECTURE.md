@@ -13,8 +13,11 @@ Plain ES modules, no build step, served as-is by GitHub Pages. Leaflet is the on
 | `js/trip.js` | **Trip lifecycle**: start, feed fixes, live numbers, finished trip record | no |
 | `js/store.js` | **Persistence**: localStorage today, v1 to v2 migration | no |
 | `js/stats.js` | **Destination intelligence** and the lifetime dashboard | no |
-| `js/routing.js` | OSRM routes (with alternatives) as contract Routes, response checks, timeouts, error codes; turn instructions | no |
-| `js/navlegacy.js` | **Temporary navigator** (Phase 1): progress, ETA, off-route, GPS loss, arrival, reroute gate. Replaced by `js/nav/*` | no |
+| `js/nav/provider.js` | (ChatGPT) OSRM request, response checks, timeouts, error codes, conversion to contract Routes | no |
+| `js/nav/matching.js` | (ChatGPT) GPS position to nearest point on the route | no |
+| `js/nav/progress.js` | (ChatGPT) `createNavigator`: progress, ETA, step countdown, off-route, wrong way, GPS state, arrival | no |
+| `js/routing.js` | Wrappers over the provider (one retry), turn instruction wording | no |
+| `js/reroute.js` | When the app may request a reroute: cooldown, one at a time, cancel | no |
 | `js/search.js` | Nearby-first search: intent (category, business, address), providers, distance ranking | no |
 | `js/hours.js` | Reads OpenStreetMap opening hours (common forms only; unknown forms give no status) | no |
 | `js/places.js` | Saved and recent destinations | no |
@@ -113,8 +116,8 @@ NavState.reroute ─► reroute gate (cooldown, one at a time, GPS ok, not demo)
 ```
 
 - **Route choice.** `routing.routes()` asks OSRM for up to 3 alternatives. The public demo sometimes returns 2 or 3, often 1. The preview shows a card per route and the map draws the others in grey (tap to pick). Every route is labelled "Estimate without live traffic" because OSRM has no traffic data.
-- **Navigator.** `js/navlegacy.js` is the app's original snapping logic behind the NavState interface, so swapping in ChatGPT's `createNavigator` is a one-line import change in `app.js`. ETA today is the provider's duration scaled by distance left.
-- **Noise.** Fixes with accuracy worse than 50 m are "weak": they move the car but never count toward off-route, and voice prompts pause. Off-route needs 3 accurate fixes beyond 55 m in a row.
-- **GPS loss.** No fix for 10 s shows "GPS signal lost", blanks the speed, says it once, and keeps the last progress. The next fix clears it.
+- **Navigator.** `app.js` uses ChatGPT's `createNavigator(route, NAV)` from `js/nav/progress.js`. ETA is the provider's duration scaled by distance left. Known issues found in integration are listed as `todo` tests in `tests/integration.test.js`.
+- **Noise.** Fixes with accuracy worse than 50 m are "weak": they move the car but never count toward off-route, and voice prompts pause. Off-route needs 3 accurate fixes beyond 55 m in a row. Driving against the route direction (2 fixes) also asks for a reroute; the app passes the phone's heading.
+- **GPS loss.** No fix for 10 s shows "GPS signal lost", blanks the speed, says it once per outage, and keeps the last progress. The next fix clears it.
 - **Rerouting.** At most one request in flight, 12 s cooldown, cancelled when the drive ends, never on demo drives or weak GPS. Failures show a message and it tries again after the cooldown.
 - **Not changed:** trip measurement (`tracker.js`, `trip.js`), storage, stats, search, and the demo drive (`sim.js` still reads the older step field names, which `routing.js` keeps as aliases).

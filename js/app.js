@@ -4,7 +4,8 @@ import {hav} from './geo.js';
 import * as store from './store.js';
 import {destinationStats, timePattern, lifetime, near} from './stats.js';
 import * as routing from './routing.js';
-import {createLegacyNavigator, createRerouteGate} from './navlegacy.js';
+import {createRerouteGate} from './reroute.js';
+import {createNavigator} from './nav/progress.js';
 import {createSession} from './trip.js';
 import {createSim} from './sim.js';
 import {createMapView, miniMap} from './mapview.js';
@@ -40,7 +41,7 @@ function startGps() {
   if (!('geolocation' in navigator)) { gpsDenied = true; return; }
   navigator.geolocation.watchPosition(pos => {
     const c = pos.coords;
-    const fix = {lat: c.latitude, lon: c.longitude, acc: c.accuracy, speed: c.speed, t: pos.timestamp || Date.now()};
+    const fix = {lat: c.latitude, lon: c.longitude, acc: c.accuracy, speed: c.speed, heading: c.heading, t: pos.timestamp || Date.now()};
     me = fix; manual = null;
     if (drive && !drive.demo) return onDriveFix(fix);
     if (drive) return; // demo owns the car icon
@@ -257,8 +258,7 @@ $('preview').addEventListener('click', e => {
 });
 
 /* ---------- driving ---------- */
-// Navigator: js/navlegacy.js (pure logic) produces the NavState in docs/NAV-CONTRACT.md.
-// When ChatGPT's js/nav/progress.js lands, only that import changes.
+// Navigator: js/nav/progress.js (ChatGPT) turns each fix into the NavState in docs/NAV-CONTRACT.md.
 async function startDrive(demo) {
   if (drive || !route || !dest) return; // guard: a second tap must not start a second trip
   const kind = demo ? 'demo' : 'real';
@@ -268,7 +268,7 @@ async function startDrive(demo) {
   const clock = demo ? () => sim.t : () => Date.now();
   const origin = {lat: +routeOrigin.ll[0].toFixed(5), lon: +routeOrigin.ll[1].toFixed(5), label: demo ? 'Demo start' : 'Your location'};
   drive = {demo, sim, hist, session: createSession({kind, route, dest, origin, clock}), route, gate: createRerouteGate({demo}),
-    nav: createLegacyNavigator(route, [dest.lat, dest.lon]), gps: 'ok', watch: null};
+    nav: createNavigator(route, NAV), gps: 'ok', watch: null};
   for (const st of route.steps) st.said = {};
   mv.drawRoute(route); // only the chosen route while driving
   sheet(null); show('results', false);
@@ -293,7 +293,8 @@ function setGps(state) {
   const was = drive.gps; drive.gps = state;
   $('gpsnote').textContent = state === 'lost' ? 'GPS signal lost. Keep following the road; directions resume when it returns.' : state === 'weak' ? 'Weak GPS signal. Directions may lag.' : '';
   show('gpsnote', state !== 'ok');
-  if (state === 'lost') { $('spd').textContent = '–'; voice.say('GPS signal lost'); }
+  if (state === 'lost') { $('spd').textContent = '–'; if (!drive.lostSaid) voice.say('GPS signal lost'); drive.lostSaid = true; }
+  if (state === 'ok') drive.lostSaid = false;   // say it once per outage, even if the state flickers weak/lost
   if (state === 'ok' && was === 'lost') toast('GPS signal is back', 2000);
 }
 
@@ -313,7 +314,7 @@ function onDriveFix(fix) {
     if (mv.map.getZoom() !== z) mv.map.setView(p, z, {animate: true}); else mv.map.panTo(p, {animate: !drive.demo || drive.sim.x < 12, duration: .5});
   }
   if (st.arrived) return arrive();
-  if (st.reroute) maybeReroute(p);
+  if (st.reroute) maybeReroute(p, Number.isFinite(fix.heading) ? fix.heading : live.heading);
   const step = st.step;
   ui.hud(hudEl, {step, next: st.nextStep, toTurn: st.toManeuverM, leftS: st.remainingS, remainingM: st.remainingM, live, demo: drive.demo, simX: drive.sim?.x || 1, hist: drive.hist, destName: dest.name});
   if (st.gps !== 'ok') return;                     // no voice on shaky positions
@@ -321,15 +322,15 @@ function onDriveFix(fix) {
   if (st.toManeuverM < far && st.toManeuverM > 150 && !step.said.far && step.distanceM !== 0) { step.said.far = 1; voice.say(`In ${routing.spokenDist(st.toManeuverM)}, ${routing.stepText(step, dest.name)}`); }
   if (st.toManeuverM <= Math.max(60, v * 6) && !step.said.now) { step.said.now = step.said.far = 1; voice.say(routing.stepText(step, dest.name)); }
 }
-// one reroute at a time, never during the cooldown, never on demo drives (rules in navlegacy.js)
-function maybeReroute(p) {
-  if (drive.gate.allow(Date.now(), drive.gps)) reroute(p);
+// one reroute at a time, never during the cooldown, never on demo drives (rules in reroute.js)
+function maybeReroute(p, heading) {
+  if (drive.gate.allow(Date.now(), drive.gps)) reroute(p, heading);
 }
-async function reroute(p) {
+async function reroute(p, heading) {
   const d = drive, ctl = d.gate.begin(Date.now());
   toast('Finding a new route…', 2000);
   try {
-    const set = await routing.routes(p, [dest.lat, dest.lon], {alternatives: false, signal: ctl.signal, tries: 1});
+    const set = await routing.routes(p, [dest.lat, dest.lon], {alternatives: false, signal: ctl.signal, tries: 1, heading});
     if (drive !== d || ctl.signal.aborted) return;
     const r = set.routes[0];
     for (const st of r.steps) st.said = {};

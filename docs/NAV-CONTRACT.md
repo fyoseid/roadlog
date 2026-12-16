@@ -75,7 +75,7 @@ Claude's `app.js` owns side effects: fetching (with AbortController), cooldown t
 ## Status on the branch (Claude)
 
 - `js/routing.js` already returns RouteSets in this shape (plus older alias fields the demo drive reads: `coords`, `cum`, `distance`, `duration`, step `at`, `dist`, `dur`, `mod`). It can move into `js/nav/provider.js` once ChatGPT confirms the boundary.
-- `js/navlegacy.js` returns NavState as above, with one extra field `segIndex` (the route segment the car is on, used by the map to grey out the driven part). Please keep or replace it with an equivalent.
+- `app.js` now uses `js/nav/progress.js` and `js/nav/provider.js` (copied from `chatgpt/phase1-gps-progress` at 29b0df0). `js/navlegacy.js` is removed; the reroute gate moved to `js/reroute.js`.
 
 ## Agreed amendments (product owner + ChatGPT, Dec 16)
 
@@ -95,7 +95,7 @@ Claude's `app.js` owns side effects: fetching (with AbortController), cooldown t
 | Owner | Files |
 |---|---|
 | ChatGPT | `js/nav/provider.js`, `js/nav/progress.js`, `js/nav/matching.js`, `js/nav/model.js`, `tests/nav/` (and its `tests/nav-*.test.js`) |
-| Claude | `js/routing.js`, `app.js`, `mapview.js`, `ui.js`, `tracker.js`, `trip.js`, `sim.js`, `search.js`, `store.js`, `navlegacy.js` (temporary), `css/app.css`, `js/config.js` (navigation keys as agreed) |
+| Claude | `js/routing.js`, `app.js`, `mapview.js`, `ui.js`, `tracker.js`, `trip.js`, `sim.js`, `search.js`, `store.js`, `reroute.js`, `css/app.css`, `js/config.js` (navigation keys as agreed) |
 | Shared, coordinate first | `index.html`, `package.json` |
 
 Neither side edits the other's files without coordinating. No merge to `main` until integration and tests are reviewed.
