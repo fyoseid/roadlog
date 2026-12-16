@@ -1,39 +1,45 @@
 // Search and routing against public OpenStreetMap services, plus spoken/written turn instructions.
 import {SERVICES} from './config.js';
-import {cumulative, compass} from './geo.js';
+import {compass} from './geo.js';
+import * as provider from './nav/provider.js';
 
-async function getJson(url, opts = {}) {
+// Routing: thin wrappers over js/nav/provider.js (OSRM fetch, checks and conversion live there),
+// plus the wording of turn instructions (stepText, spokenDist).
+const fail = (code, msg) => Object.assign(new Error(msg || code), {code});
+
+async function getJson(url, signal) {
   const ctl = new AbortController();
+  const onAbort = () => ctl.abort();
+  signal?.addEventListener('abort', onAbort);
   const timer = setTimeout(() => ctl.abort(), SERVICES.timeoutMs);
   try {
-    const res = await fetch(url, {...opts, signal: ctl.signal});
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    return await res.json();
-  } finally { clearTimeout(timer); }
+    const res = await fetch(url, {signal: ctl.signal});
+    if (!res.ok) throw fail(res.status === 400 ? 'no_route' : 'network', 'HTTP ' + res.status);
+    try { return await res.json(); } catch (e) { throw fail('bad_response', 'not JSON'); }
+  } catch (e) {
+    if (e.code) throw e;
+    if (signal?.aborted) throw fail('aborted');
+    throw fail(ctl.signal.aborted ? 'timeout' : 'network', e.message);
+  } finally { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); }
 }
 
-export async function route(from, to, tries = 2) {
-  const url = `${SERVICES.router}${from[1]},${from[0]};${to[1]},${to[0]}?overview=full&geometries=geojson&steps=true`;
-  let js, err;
+// RouteSet from the navigation provider (js/nav/provider.js, ChatGPT), with one retry on
+// network trouble. Best route first, then any alternatives the provider offers.
+export async function routes(from, to, {alternatives = true, signal, tries = 2, heading} = {}) {
+  let err;
   for (let i = 0; i < tries; i++) {
-    try { js = await getJson(url); break; } catch (e) { err = e; await new Promise(r => setTimeout(r, 800)); }
+    try { return await provider.route({origin: from, destination: to, alternatives, heading, signal}); }
+    catch (e) {
+      err = e;
+      if (!['network', 'timeout'].includes(e.code) || signal?.aborted) break;
+      await new Promise(r => setTimeout(r, 800));
+    }
   }
-  if (!js) throw Object.assign(new Error('unreachable'), {cause: err});
-  if (js.code !== 'Ok' || !js.routes?.length) throw new Error(js.code === 'NoRoute' ? 'noroute' : 'bad');
-  const r = js.routes[0];
-  const coords = r.geometry.coordinates.map(c => [c[1], c[0]]);
-  const cum = cumulative(coords);
-  const out = {coords, cum, distance: r.distance, duration: r.duration, lastI: 0, steps: [], summary: r.legs.map(l => l.summary).filter(Boolean).join(', ')};
-  let acc = 0;
-  for (const s of r.legs.flatMap(l => l.steps)) {
-    out.steps.push({type: s.maneuver.type, mod: s.maneuver.modifier, exit: s.maneuver.exit, bearing: s.maneuver.bearing_after,
-      name: s.name, ref: s.ref, dest: s.destinations, exits: s.exits, at: acc, dist: s.distance, dur: s.duration, said: {}});
-    acc += s.distance;
-  }
-  const k = acc ? cum[cum.length - 1] / acc : 1;
-  for (const s of out.steps) s.at *= k;
-  return out;
+  throw err;
 }
+
+// one route (kept for callers that only need the best one)
+export async function route(from, to, tries = 2, signal) { return (await routes(from, to, {alternatives: false, tries, signal})).routes[0]; }
 
 export async function search(q, near, explicit = false) {
   try {
@@ -61,27 +67,40 @@ export function stepText(s, destName) {
   if (!s) return '';
   const road = s.name && s.ref && !s.name.includes(s.ref) ? `${s.name} (${s.ref})` : (s.name || s.ref || '');
   const onto = road ? ' onto ' + road : '';
-  const turn = {'uturn': 'Make a U-turn', 'sharp right': 'Turn sharp right', 'right': 'Turn right', 'slight right': 'Bear right', 'straight': 'Go straight',
-    'slight left': 'Bear left', 'left': 'Turn left', 'sharp left': 'Turn sharp left'}[s.mod] || 'Continue';
-  const side = /left/.test(s.mod || '') ? 'left' : /right/.test(s.mod || '') ? 'right' : '';
+  const m = s.modifier;
+  const turn = {'uturn': 'Make a U-turn', 'sharp_right': 'Turn sharp right', 'right': 'Turn right', 'slight_right': 'Bear right', 'straight': 'Go straight',
+    'slight_left': 'Bear left', 'left': 'Turn left', 'sharp_left': 'Turn sharp left'}[m] || 'Continue';
+  const side = /left/.test(m || '') ? 'left' : /right/.test(m || '') ? 'right' : '';
   switch (s.type) {
-    case 'depart': return `Head ${compass(s.bearing || 0)}${road ? ' on ' + road : ''}`;
+    case 'depart': return `Head ${compass(s.bearingAfter || 0)}${road ? ' on ' + road : ''}`;
     case 'arrive': return 'Arrive at ' + (destName || 'your destination') + (side ? `, on the ${side}` : '');
-    case 'new name': case 'continue': return (side || s.mod === 'uturn' ? turn : 'Continue') + (road ? (side ? ' onto ' : ' on ') + road : '');
+    case 'continue': return (side || m === 'uturn' ? turn : 'Continue') + (road ? (side ? ' onto ' : ' on ') + road : '');
     case 'merge': return 'Merge' + (side ? ' ' + side : '') + onto;
-    case 'on ramp': return 'Take the ramp' + (side ? ' on the ' + side : '') + (road ? ' to ' + road : s.dest ? ' toward ' + s.dest : '');
-    case 'off ramp': return 'Take exit' + (s.exits ? ' ' + s.exits.split(';')[0] : '') + (side ? ' on the ' + side : '') + (s.dest ? ' toward ' + s.dest : road ? ' to ' + road : '');
+    case 'on_ramp': return 'Take the ramp' + (side ? ' on the ' + side : '') + (road ? ' to ' + road : s.destinations ? ' toward ' + s.destinations : '');
+    case 'off_ramp': return 'Take exit' + (s.exits ? ' ' + s.exits.split(';')[0] : '') + (side ? ' on the ' + side : '') + (s.destinations ? ' toward ' + s.destinations : road ? ' to ' + road : '');
     case 'fork': return 'Keep ' + (side || 'straight') + ' at the fork' + onto;
-    case 'roundabout': case 'rotary': return `At the roundabout, take the ${ord(s.exit || 1)} exit${onto}`;
-    case 'exit roundabout': case 'exit rotary': return 'Exit the roundabout' + onto;
-    case 'end of road': return turn + ' at the end of the road' + onto;
+    case 'roundabout': return `At the roundabout, take the ${ord(s.roundaboutExit || 1)} exit${onto}`;
+    case 'exit_roundabout': return 'Exit the roundabout' + onto;
+    case 'end_of_road': return turn + ' at the end of the road' + onto;
     default: return turn + onto;
   }
 }
 
 export function spokenDist(m) {
   const mi = m / 1609.344;
-  if (mi < 0.15) return Math.round(m * 3.28084 / 100) * 100 + ' feet';
+  if (mi < 0.2) return Math.round(m * 3.28084 / 100) * 100 + ' feet';
   if (mi < 0.95) return ({0.25: 'a quarter mile', 0.5: 'half a mile', 0.75: 'three quarters of a mile'})[Math.round(mi * 4) / 4] || 'a quarter mile';
   return Math.round(mi) + (Math.round(mi) === 1 ? ' mile' : ' miles');
+}
+
+// Spoken wording for a guidance cue (js/nav/guidance.js): advance/prepare/now/arrive.
+export function cueText(cue, destName) {
+  if (!cue?.step) return '';
+  const s = cue.step;
+  if (cue.stage === 'arrive') {
+    const side = /left/.test(s.modifier || '') ? ' on the left' : /right/.test(s.modifier || '') ? ' on the right' : ' ahead';
+    return `${destName || 'Your destination'} is${side}`;
+  }
+  const text = stepText(s, destName);
+  return cue.stage === 'now' || !(cue.distanceM > 0) ? text : `In ${spokenDist(cue.distanceM)}, ${text}`;
 }

@@ -13,7 +13,12 @@ Plain ES modules, no build step, served as-is by GitHub Pages. Leaflet is the on
 | `js/trip.js` | **Trip lifecycle**: start, feed fixes, live numbers, finished trip record | no |
 | `js/store.js` | **Persistence**: localStorage today, v1 to v2 migration | no |
 | `js/stats.js` | **Destination intelligence** and the lifetime dashboard | no |
-| `js/routing.js` | OSRM routes and turn instructions | no |
+| `js/nav/provider.js` | (ChatGPT) OSRM request, response checks, timeouts, error codes, conversion to contract Routes | no |
+| `js/nav/matching.js` | (ChatGPT) GPS position to nearest point on the route | no |
+| `js/nav/progress.js` | (ChatGPT) `createNavigator`: progress, ETA, step countdown, off-route, wrong way, GPS state, arrival | no |
+| `js/routing.js` | Wrappers over the provider (one retry), turn instruction wording | no |
+| `js/speech.js` | Phase 2: speaks guidance cues now or drops them (no queue), cuts speech when guidance turns unreliable, resets on reroute/stop | speech only |
+| `js/reroute.js` | When the app may request a reroute: cooldown, one at a time, cancel | no |
 | `js/search.js` | Nearby-first search: intent (category, business, address), providers, distance ranking | no |
 | `js/hours.js` | Reads OpenStreetMap opening hours (common forms only; unknown forms give no status) | no |
 | `js/places.js` | Saved and recent destinations | no |
@@ -97,3 +102,43 @@ Recommendation for production:
 3. **Full control**: self-host OSRM or Valhalla plus Protomaps tiles on your own server.
 
 Keep the current services until a replacement is configured and tested. Swapping is a change to `config.js` and the response parsing in `routing.js`.
+
+## Phase 1 navigation (in progress, branch `phase1-nav-wiring`)
+
+Ownership: ChatGPT owns `js/nav/*` and `tests/nav/` (architecture, route contract, progress, matching). Claude owns the wiring (`app.js`), map (`mapview.js`), driving UI (`ui.js`, `app.css`) and `routing.js`. The proposed data contract is in [NAV-CONTRACT.md](NAV-CONTRACT.md) and is waiting for ChatGPT's confirmation.
+
+Flow while driving:
+
+```
+GPS fix ─► trip.js session (trip records, unchanged)
+       └─► navigator.update(fix, now) ─► NavState ─► app.js: HUD, map, voice, arrival
+watchdog (1 s) ─► navigator.update(null, now) ─► gps: ok / weak / lost
+NavState.reroute ─► reroute gate (cooldown, one at a time, GPS ok, not demo) ─► routing.routes() ─► navigator.setRoute()
+```
+
+- **Route choice.** `routing.routes()` asks OSRM for up to 3 alternatives. The public demo sometimes returns 2 or 3, often 1. The preview shows a card per route and the map draws the others in grey (tap to pick). Every route is labelled "Estimate without live traffic" because OSRM has no traffic data.
+- **Navigator.** `app.js` uses ChatGPT's `createNavigator(route, NAV)` from `js/nav/progress.js`. ETA is the provider's duration scaled by distance left. Known issues found in integration are listed as `todo` tests in `tests/integration.test.js`.
+- **Noise.** Fixes with accuracy worse than 50 m are "weak": they move the car but never count toward off-route, and voice prompts pause. Off-route needs 3 accurate fixes beyond 55 m in a row. Driving against the route direction (2 fixes) also asks for a reroute; the app passes the phone's heading.
+- **GPS loss.** No fix for 10 s shows "GPS signal lost", blanks the speed, says it once per outage, and keeps the last progress. The next fix clears it.
+- **Rerouting.** At most one request in flight, 12 s cooldown, cancelled when the drive ends, never on demo drives or weak GPS. Failures show a message and it tries again after the cooldown.
+- **Arrival.** The navigator says "arrived" within 35 m of the route end. The app ends the trip only when that is confirmed on two fixes in a row with the raw position within 75 m of the route end (or 35 m of the destination pin), so one GPS jump can't end a trip.
+- **No GPS at start.** A real drive can start without a fix: it shows "Waiting for GPS signal…", blanks the speed and centers on the route start. A remembered position older than 15 s is not used.
+- **Not changed:** trip measurement (`tracker.js`, `trip.js`), storage, stats, search, and the demo drive (`sim.js` still reads the older step field names, which `routing.js` keeps as aliases).
+
+## Phase 2 turn-by-turn (branch `phase2-turn-by-turn`)
+
+ChatGPT owns `js/nav/guidance.js` (when a cue is due) and `js/nav/instruction.js` (HUD model). Claude owns wiring, wording, speech and the HUD. See [PHASE2-GUIDANCE.md](PHASE2-GUIDANCE.md).
+
+```
+fix ─► navigator.update ─► NavState ─► speech.js: guidance.update(navState, {speedMps}) ─► cue? ─► cueText() ─► voice.say (now or never)
+                                                └► buildInstructionModel ─► ui.hud (banner, "then" line, ETA)
+watchdog tick (no fix) ─► navigator.update(null) ─► speech.js with fresh:false (HUD only, no cue scheduling)
+```
+
+- **Wording** stays in `routing.js`: `stepText()`, `spokenDist()`, and `cueText()` for cue stages (advance/prepare: "In 900 feet, turn right…", now: the instruction, arrive: "<destination> is on the right").
+- **No stale speech.** Speech is never queued: each cue replaces whatever is playing. Speech is cut when guidance becomes unreliable (weak/lost GPS, checking or off route), on reroute, and when the drive ends.
+- **HUD.** The banner shows the countdown and the following maneuver only when guidance is reliable. Otherwise it turns grey and says "GPS lost", "Weak GPS", "Checking…" or "Off route".
+- **Start prompt.** "Head west on…" is spoken as a protected utterance (`voice.js`): a turn cue due in the first seconds waits and plays right after it. Only the newest waiting cue is kept, and it is dropped if older than 4 s.
+- **Cue distances** use the fix's own GPS speed, falling back to the trip's filtered speed.
+- **Arrival, both layers.** The navigator reports `arrived` only on a fresh good fix within 35 m (remaining distance and straight-line to the route end). The app ends the trip after two such fixes in a row that are also within 75 m of the route end or 35 m of the pin. In practice that is "navigator says arrived twice in a row".
+- **Unchanged from Phase 1:** arrival confirmation (the guidance "arrive" cue never ends a trip), reroute gate, GPS watchdog.

@@ -19,7 +19,7 @@ export function createMapView(el) {
       gl.getMaplibreMap().on('error', e => console.warn('map style', e?.error?.message || e));
     }).catch(() => { base = 'raster'; raster(); });
   } else raster();
-  let resultsLayer = null, resultMarkers = [];
+  let resultsLayer = null, resultMarkers = [], altLines = [];
   let me = null, acc = null, dest = null, routeCase = null, routeLine = null, doneLine = null, heading = 0, navMode = false;
 
   const dotIcon = L.divIcon({className: '', html: '<div class="dot"></div>', iconSize: [20, 20], iconAnchor: [10, 10]});
@@ -39,7 +39,23 @@ export function createMapView(el) {
     clearMe() { if (me) map.removeLayer(me); if (acc) map.removeLayer(acc); me = acc = null; },
     setNavMode(on) { navMode = on; if (acc && on) { map.removeLayer(acc); acc = null; } if (me) me.setIcon(on ? carIcon() : dotIcon); },
     setDest(d) { if (dest) map.removeLayer(dest); dest = d ? L.marker([d.lat, d.lon], {icon: pinIcon, keyboard: false, interactive: false}).addTo(map) : null; },
+    // several routes: alternatives grey and tappable, the chosen one in teal on top
+    drawRoutes(routes, sel, onPick) {
+      for (const l of [routeCase, routeLine, doneLine, ...altLines]) if (l) map.removeLayer(l);
+      routeCase = routeLine = doneLine = null; altLines = [];
+      routes.forEach((r, i) => {
+        if (i === sel) return;
+        const c = L.polyline(r.geometry, {color: '#8f9b99', weight: 9, opacity: .9, lineJoin: 'round'}).addTo(map);
+        const l = L.polyline(r.geometry, {color: '#c4ccca', weight: 5.5, opacity: 1, lineJoin: 'round'}).addTo(map);
+        for (const x of [c, l]) x.on('click', () => onPick(i));
+        altLines.push(c, l);
+      });
+      const r = routes[sel];
+      routeCase = L.polyline(r.geometry, {color: '#0b3d3a', weight: 11, opacity: .95, lineJoin: 'round'}).addTo(map);
+      routeLine = L.polyline(r.geometry, {color: '#16a394', weight: 6.5, opacity: 1, lineJoin: 'round'}).addTo(map);
+    },
     drawRoute(route) {
+      for (const l of altLines) map.removeLayer(l); altLines = [];
       for (const l of [routeCase, routeLine, doneLine]) if (l) map.removeLayer(l);
       routeCase = routeLine = doneLine = null;
       if (!route) return;

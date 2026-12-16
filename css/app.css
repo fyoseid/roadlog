@@ -169,3 +169,11 @@ button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid
 .resm{width:26px;height:26px;border-radius:50%;background:#fff;border:2.5px solid var(--teal2);color:var(--teal2);font:700 12px/21px "Barlow Semi Condensed",sans-serif;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.3)}
 .resm.on{width:34px;height:34px;line-height:29px;font-size:15px;background:var(--accent);border-color:#fff;color:#fff}
 #list{max-height:52vh;max-height:52dvh}
+/* route choice and GPS state */
+.alts{display:flex;gap:8px;margin-top:12px;overflow-x:auto}
+.alt{flex:1 0 120px;text-align:left;border:1.5px solid var(--line);border-radius:14px;padding:8px 12px;display:flex;flex-direction:column;min-height:44px}
+.alt b{font-size:20px;font-weight:700;color:var(--ink)}.alt span{font-size:14px;color:var(--mute)}.alt small{font-size:12px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.alt.on{border-color:var(--teal2);background:#e8f2f0}.alt.on b{color:var(--teal2)}
+#gpsnote{margin-top:8px;background:#fff4e5;color:#7a4a00;border-radius:10px;padding:8px 12px;font-size:14px;font-weight:600}
+#banner.stale{background:#4b5b5a}
+#banner.stale .dist{font-size:22px}
