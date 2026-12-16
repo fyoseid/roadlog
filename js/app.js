@@ -1,9 +1,10 @@
 // Roadlog: wires the modules together. Screens: search -> preview -> driving -> report; plus trips.
 import {NAV} from './config.js';
-import {hav, snap} from './geo.js';
+import {hav} from './geo.js';
 import * as store from './store.js';
 import {destinationStats, timePattern, lifetime, near} from './stats.js';
 import * as routing from './routing.js';
+import {createLegacyNavigator, createRerouteGate} from './navlegacy.js';
 import {createSession} from './trip.js';
 import {createSim} from './sim.js';
 import {createMapView, miniMap} from './mapview.js';
@@ -19,7 +20,7 @@ const mv = createMapView('map');
 const hudEl = {arrow: $('arrow'), bdist: $('bdist'), binstr: $('binstr'), bthen: $('bthen'), spd: $('spd'), nleft: $('nleft'), nsub: $('nsub'), hud2: $('hud2')};
 
 let me = null;          // latest real GPS position
-let dest = null, route = null, routeOrigin = null;
+let dest = null, route = null, routeOrigin = null, routeSet = null, routeSel = 0, routeReq = null;
 let drive = null;       // the trip in progress
 let follow = true, gpsDenied = false, firstFix = true, wakeLock = null, mini = null, histKind = 'real';
 
@@ -218,36 +219,46 @@ function renderPreview(extra = {}) {
   const hist = destinationStats(store.byKind('real'), dest.lat, dest.lon);
   const demoHere = store.byKind('demo').filter(t => near(t, dest.lat, dest.lon)).length;
   const from = me ? hav([me.lat, me.lon], [dest.lat, dest.lon]) : null;
-  $('preview').innerHTML = ui.preview({dest, route, startReal: sp.real, hist, pattern: timePattern(hist), demoHere, saved: places.isSaved(dest), fromM: from,
+  $('preview').innerHTML = ui.preview({dest, route, routes: routeSet?.routes || [], sel: routeSel, startReal: sp.real, hist, pattern: timePattern(hist), demoHere, saved: places.isSaved(dest), fromM: from,
     gpsNote: sp.real ? '' : sp.manual ? 'This route starts from the point you picked. Turn on location to navigate for real.' : (gpsDenied ? 'Location is off, so this route starts from the middle of the map. Long-press the map to pick your start, or turn on location to navigate.' : 'Waiting for your location, so this route starts from the middle of the map.'), ...extra});
   placeFabs();
 }
 async function chooseDest(d) {
-  dest = d; route = null; routeOrigin = startPoint();
+  dest = d; route = null; routeSet = null; routeSel = 0; routeOrigin = startPoint();
   places.addRecent(d);
   mv.setDest(d); mv.drawRoute(null);
   renderPreview(); sheet('preview');
+  routeReq?.abort(); const ctl = routeReq = new AbortController();
   try {
-    const r = await routing.route(routeOrigin.ll, [d.lat, d.lon]);
-    if (dest !== d) return;
-    route = r; mv.drawRoute(r); renderPreview(); mv.fit($('preview').offsetHeight);
+    const set = await routing.routes(routeOrigin.ll, [d.lat, d.lon], {alternatives: true, signal: ctl.signal});
+    if (dest !== d || ctl.signal.aborted) return;
+    routeSet = set; selectRoute(0, true);
   } catch (e) {
-    if (dest !== d) return;
-    renderPreview({error: e.message === 'noroute' ? 'No driving route found to this place.' : 'The route service isn\'t reachable right now.'});
+    if (dest !== d || e.code === 'aborted') return;
+    renderPreview({error: e.code === 'no_route' ? 'No driving route found to this place.' : e.code === 'bad_response' ? 'The route service sent an answer Roadlog couldn\'t read.' : 'The route service isn\'t reachable right now.'});
   }
 }
-function clearRoute() { route = null; dest = null; routeOrigin = null; mv.drawRoute(null); mv.setDest(null); sheet(null); }
+function selectRoute(i, fit) {
+  routeSel = i; route = routeSet.routes[i];
+  mv.drawRoutes(routeSet.routes, i, k => selectRoute(k, false));
+  renderPreview();
+  if (fit) mv.fit($('preview').offsetHeight);
+}
+function clearRoute() { routeReq?.abort(); route = null; routeSet = null; dest = null; routeOrigin = null; mv.drawRoute(null); mv.setDest(null); sheet(null); }
 $('preview').addEventListener('click', e => {
   const a = e.target.closest('[data-act]')?.dataset.act;
   if (a === 'close') { clearRoute(); mv.clearResults(); q.value = ''; show('clear', false); }
   if (a === 'back') { const keep = S; clearRoute(); S = keep; listRender(); showMarkers(false); mv.highlight(S.sel); }
   if (a === 'save') { const on = places.toggleSaved(dest); renderPreview(); toast(on ? 'Saved' : 'Removed from saved', 1500); }
   if (a === 'retry' && dest) chooseDest(dest);
+  const alt = e.target.closest('[data-route]'); if (alt && routeSet) selectRoute(+alt.dataset.route, false);
   if (a === 'start') { mv.clearResults(); startDrive(false); }
   if (a === 'demo') { mv.clearResults(); startDrive(true); }
 });
 
 /* ---------- driving ---------- */
+// Navigator: js/navlegacy.js (pure logic) produces the NavState in docs/NAV-CONTRACT.md.
+// When ChatGPT's js/nav/progress.js lands, only that import changes.
 async function startDrive(demo) {
   if (drive || !route || !dest) return; // guard: a second tap must not start a second trip
   const kind = demo ? 'demo' : 'real';
@@ -256,57 +267,83 @@ async function startDrive(demo) {
   if (demo) sim = createSim(route, fix => onDriveFix(fix), 4);
   const clock = demo ? () => sim.t : () => Date.now();
   const origin = {lat: +routeOrigin.ll[0].toFixed(5), lon: +routeOrigin.ll[1].toFixed(5), label: demo ? 'Demo start' : 'Your location'};
-  drive = {demo, sim, hist, session: createSession({kind, route, dest, origin, clock}), off: 0, lastReroute: 0, route};
-  for (const s of route.steps) s.said = {};
+  drive = {demo, sim, hist, session: createSession({kind, route, dest, origin, clock}), route, gate: createRerouteGate({demo}),
+    nav: createLegacyNavigator(route, [dest.lat, dest.lon]), gps: 'ok', watch: null};
+  for (const st of route.steps) st.said = {};
+  mv.drawRoute(route); // only the chosen route while driving
   sheet(null); show('results', false);
   show('top', false); show('fabs', false); show('banner', true); show('navbar', true); show('mute', true); renderMute();
   follow = true; show('recenter', false);
   mv.setNavMode(true);
   if (demo) { show('simbar', true); setSimButtons(4); sim.start(); }
-  else if (me) onDriveFix({...me, t: Date.now()});
+  else {
+    if (me) onDriveFix({...me, t: Date.now()});
+    // GPS watchdog: notices when fixes stop arriving (tunnels, garages)
+    const d = drive;
+    d.watch = setInterval(() => { if (drive === d) setGps(d.nav.update(null, Date.now()).gps); }, 1000);
+  }
   voice.say(routing.stepText(route.steps[0], dest.name));
-  mv.map.setView(demo ? route.coords[0] : [me.lat, me.lon], 17);
+  mv.map.setView(demo ? route.geometry[0] : [me.lat, me.lon], 17);
   try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
 }
 document.addEventListener('visibilitychange', async () => { if (drive && document.visibilityState === 'visible' && navigator.wakeLock) try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {} });
 
+function setGps(state) {
+  if (!drive || drive.gps === state) return;
+  const was = drive.gps; drive.gps = state;
+  $('gpsnote').textContent = state === 'lost' ? 'GPS signal lost. Keep following the road; directions resume when it returns.' : state === 'weak' ? 'Weak GPS signal. Directions may lag.' : '';
+  show('gpsnote', state !== 'ok');
+  if (state === 'lost') { $('spd').textContent = '–'; voice.say('GPS signal lost'); }
+  if (state === 'ok' && was === 'lost') toast('GPS signal is back', 2000);
+}
+
 function onDriveFix(fix) {
   if (!drive) return;
   const r = drive.route;
-  drive.session.push(fix);
+  drive.session.push(fix);                         // trip records: unchanged, tracker.js filters fixes itself
   const live = drive.session.live();
+  const now = drive.demo ? fix.t : Date.now();
+  const st = drive.nav.update(fix, now);
+  setGps(st.gps);
   const p = [fix.lat, fix.lon];
   mv.setMe(p, null, live.heading);
-  const sn = snap(r, p);
-  mv.setProgress(r, sn.i, p);
+  mv.setProgress(r, st.segIndex ?? 0, st.snapped || p);
   if (follow) {
     const z = live.currentMs > 25 ? 15 : live.currentMs > 14 ? 16 : 17;
     if (mv.map.getZoom() !== z) mv.map.setView(p, z, {animate: true}); else mv.map.panTo(p, {animate: !drive.demo || drive.sim.x < 12, duration: .5});
   }
-  const total = r.cum[r.cum.length - 1];
-  const remaining = Math.max(0, total - sn.along);
-  if (hav(p, [dest.lat, dest.lon]) < NAV.arriveRadiusM || (remaining < 25 && sn.dist < 40)) return arrive();
-  // off route: only for real drives with decent GPS
-  if (!drive.demo && fix.acc < 40 && sn.dist > NAV.offRouteM) drive.off++; else drive.off = 0;
-  if (drive.off >= NAV.offRouteFixes && Date.now() - drive.lastReroute > NAV.rerouteCooldownMs) reroute(p);
-
-  let i = r.steps.findIndex((s, k) => k > 0 && s.at > sn.along + 8); if (i < 0) i = r.steps.length - 1;
-  const step = r.steps[i], toTurn = Math.max(0, step.at - sn.along);
-  const leftS = r.duration * (total ? remaining / total : 0);
-  ui.hud(hudEl, {step, next: r.steps[i + 1], toTurn, leftS, remainingM: remaining, live, demo: drive.demo, simX: drive.sim?.x || 1, hist: drive.hist, destName: dest.name});
-  // voice: an early heads-up, then at the turn
+  if (st.arrived) return arrive();
+  if (st.reroute) maybeReroute(p);
+  const step = st.step;
+  ui.hud(hudEl, {step, next: st.nextStep, toTurn: st.toManeuverM, leftS: st.remainingS, remainingM: st.remainingM, live, demo: drive.demo, simX: drive.sim?.x || 1, hist: drive.hist, destName: dest.name});
+  if (st.gps !== 'ok') return;                     // no voice on shaky positions
   const v = Math.max(live.currentMs || 0, 8), far = Math.max(400, v * 30);
-  if (toTurn < far && toTurn > 150 && !step.said.far && step.dist !== 0) { step.said.far = 1; voice.say(`In ${routing.spokenDist(toTurn)}, ${routing.stepText(step, dest.name)}`); }
-  if (toTurn <= Math.max(60, v * 6) && !step.said.now) { step.said.now = step.said.far = 1; voice.say(routing.stepText(step, dest.name)); }
+  if (st.toManeuverM < far && st.toManeuverM > 150 && !step.said.far && step.distanceM !== 0) { step.said.far = 1; voice.say(`In ${routing.spokenDist(st.toManeuverM)}, ${routing.stepText(step, dest.name)}`); }
+  if (st.toManeuverM <= Math.max(60, v * 6) && !step.said.now) { step.said.now = step.said.far = 1; voice.say(routing.stepText(step, dest.name)); }
+}
+// one reroute at a time, never during the cooldown, never on demo drives (rules in navlegacy.js)
+function maybeReroute(p) {
+  if (drive.gate.allow(Date.now(), drive.gps)) reroute(p);
 }
 async function reroute(p) {
-  drive.lastReroute = Date.now(); drive.off = 0;
+  const d = drive, ctl = d.gate.begin(Date.now());
   toast('Finding a new route…', 2000);
-  try { const r = await routing.route(p, [dest.lat, dest.lon], 1); if (!drive) return; drive.route = r; route = r; mv.drawRoute(r); voice.say('Route updated'); }
-  catch (e) { toast('Could not update the route. It will try again.'); }
+  try {
+    const set = await routing.routes(p, [dest.lat, dest.lon], {alternatives: false, signal: ctl.signal, tries: 1});
+    if (drive !== d || ctl.signal.aborted) return;
+    const r = set.routes[0];
+    for (const st of r.steps) st.said = {};
+    d.route = r; route = r; d.nav.setRoute(r); mv.drawRoute(r);
+    voice.say('Route updated');
+  } catch (e) {
+    if (e.code !== 'aborted' && drive === d) toast('Could not update the route. It will try again.');
+  } finally { d.gate.end(ctl); }
 }
 function endUi() {
   if (drive?.sim) drive.sim.stop();
+  if (drive?.watch) clearInterval(drive.watch);
+  drive?.gate?.cancel();
+  show('gpsnote', false);
   try { wakeLock?.release(); } catch (e) {} wakeLock = null;
   for (const id of ['banner', 'navbar', 'mute', 'recenter', 'simbar']) show(id, false);
   show('top', true); show('fabs', true);
@@ -388,4 +425,4 @@ $('okmodal').addEventListener('click', () => { show('modal', false); try { local
 store.load();
 startGps();
 // test hook
-window.roadlog = {get drive() { return drive; }, get route() { return route; }, get S() { return S; }, map: mv.map, store, chooseDest};
+window.roadlog = {get drive() { return drive; }, get route() { return route; }, get routeSet() { return routeSet; }, onDriveFix: f => onDriveFix(f), get S() { return S; }, map: mv.map, store, chooseDest};

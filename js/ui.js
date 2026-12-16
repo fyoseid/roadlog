@@ -9,24 +9,26 @@ const stat = (label, value) => `<div><span>${label}</span><strong class="num">${
 const demoChip = '<span class="chip">Demo drive</span>';
 
 // ---- turn arrows ----
-const ANG = {'sharp left': -135, 'left': -90, 'slight left': -40, 'straight': 0, 'slight right': 40, 'right': 90, 'sharp right': 135};
+const ANG = {'sharp_left': -135, 'left': -90, 'slight_left': -40, 'straight': 0, 'slight_right': 40, 'right': 90, 'sharp_right': 135};
 export function arrowSvg(s) {
   const st = 'stroke="#fff" stroke-width="4.5" fill="none" stroke-linecap="round" stroke-linejoin="round"';
   if (!s || s.type === 'arrive') return `<circle cx="24" cy="19" r="9" ${st}/><path d="M24 28v14" ${st}/>`;
-  if (s.mod === 'uturn') return `<path d="M30 42V18a8 8 0 0 0-16 0v10" ${st}/><path d="M8 23l6 6 6-6" ${st}/>`;
-  if (/roundabout|rotary/.test(s.type)) return `<circle cx="24" cy="22" r="8" ${st}/><path d="M24 44V30M30 16l7-7M31 9h6v6" ${st}/>`;
-  const a = s.type === 'depart' ? 0 : (ANG[s.mod] ?? 0);
+  if (s.modifier === 'uturn') return `<path d="M30 42V18a8 8 0 0 0-16 0v10" ${st}/><path d="M8 23l6 6 6-6" ${st}/>`;
+  if (s.type === 'roundabout' || s.type === 'exit_roundabout') return `<circle cx="24" cy="22" r="8" ${st}/><path d="M24 44V30M30 16l7-7M31 9h6v6" ${st}/>`;
+  const a = s.type === 'depart' ? 0 : (ANG[s.modifier] ?? 0);
   return `<g transform="rotate(${a} 24 26)"><path d="M24 43V10M13 21 24 10l11 11" ${st}/></g>`;
 }
 
 // ---- destination preview: current route estimate, then personal history ----
-export function preview({dest, route, startReal, gpsNote, hist, pattern, demoHere, error, saved, fromM}) {
+export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, hist, pattern, demoHere, error, saved, fromM}) {
   let top;
   if (error) top = `<p class="muted" style="margin-top:12px">${f.esc(error)}</p><div class="btns"><button class="ghost" data-act="retry">Try again</button></div>`;
   else if (!route) top = '<div class="big" style="margin-top:12px"><span class="t num" style="color:#a7b1af">…</span><span class="e">Finding the best route</span></div>';
   else top = `<h3 style="margin-top:14px">This route now</h3>
     <div class="big"><span class="t num">${f.dur(route.duration)}</span><span class="d num">${f.dist(route.distance)}</span><span class="e">Arrive ${f.time(Date.now() + route.duration * 1000)}</span></div>
-    ${route.summary ? `<div class="via">via ${f.esc(route.summary)}</div>` : ''}`;
+    ${route.summary ? `<div class="via">via ${f.esc(route.summary)}</div>` : ''}
+    ${routes.length > 1 ? `<div class="alts" role="radiogroup" aria-label="Routes">${routes.map((r, i) => `<button class="alt${i === sel ? ' on' : ''}" data-route="${i}" role="radio" aria-checked="${i === sel}"><b class="num">${f.dur(r.durationS)}</b><span class="num">${f.dist(r.distanceM)}</span><small>${i === 0 ? 'Fastest · ' : ''}${f.esc(r.summary || 'Route ' + (i + 1))}</small></button>`).join('')}</div>` : ''}
+    ${route.trafficAware ? '' : '<p class="fine" style="margin-top:6px">Estimate without live traffic.</p>'}`;
 
   let mem;
   if (!hist) mem = `<div class="block"><h3>Your history here</h3><p class="muted">First time here. Finish this drive and Roadlog will remember it, so next time you can compare.</p>${demoHere ? `<p class="fine">${demoHere} demo drive${demoHere > 1 ? 's' : ''} here, not counted.</p>` : ''}</div>`;
@@ -58,7 +60,7 @@ export function hud(el, {step, next, toTurn, leftS, remainingM, live, demo, simX
   el.arrow.innerHTML = arrowSvg(step);
   el.bdist.textContent = f.dist(toTurn, true);
   el.binstr.textContent = stepText(step, destName);
-  if (next && next.at - step.at < 400) { el.bthen.innerHTML = `Then <svg viewBox="0 0 48 48">${arrowSvg(next)}</svg> ${f.esc(stepText(next, destName))}`; el.bthen.classList.remove('hide'); }
+  if (next && next.atM - step.atM < 400) { el.bthen.innerHTML = `Then <svg viewBox="0 0 48 48">${arrowSvg(next)}</svg> ${f.esc(stepText(next, destName))}`; el.bthen.classList.remove('hide'); }
   else el.bthen.classList.add('hide');
   el.spd.textContent = f.mph(live.currentMs);
   el.nleft.textContent = f.dur(leftS);
