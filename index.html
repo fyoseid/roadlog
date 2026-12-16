@@ -14,12 +14,14 @@
 </head>
 <body>
 <div id="map" aria-label="Map"></div>
+<button id="searchBackdrop" class="hide" type="button" aria-label="Dismiss search menu" tabindex="-1"></button>
 
 <div id="top">
   <div id="searchbox">
     <svg id="logo" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="#14263d"/><path d="M11 25 L15 7 h2 l4 18" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/><path d="M16 11v2.5M16 16v2.5M16 21v2" stroke="#ff6b4a" stroke-width="2.2" stroke-linecap="round"/></svg>
-    <input id="q" type="search" placeholder="Where to?" autocomplete="off" enterkeyhint="search" aria-label="Search for a destination">
+    <input id="q" type="search" placeholder="Where to?" autocomplete="off" enterkeyhint="search" aria-label="Search for a destination" aria-controls="results" aria-expanded="false">
     <button id="clear" class="iconbtn hide" aria-label="Clear search"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
+    <button id="closeSearch" class="iconbtn hide" aria-label="Close search menu" title="Close search menu">Done</button>
   </div>
   <div id="results" class="hide" role="listbox"></div>
 </div>
