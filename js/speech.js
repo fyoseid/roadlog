@@ -6,7 +6,7 @@ import {buildInstructionModel} from './nav/instruction.js';
 import {cueText} from './routing.js';
 
 export function createSpokenGuidance({voice, config, guidance = createGuidance(config)}) {
-  let wasReliable = true;
+  let cueOut = false;   // a cue of ours may still be playing (only those are ours to cut off)
   return {
     // call after every navigator update; returns the HUD model and what (if anything) was said.
     // fresh: false for watchdog ticks with no new GPS fix: the HUD model is refreshed, but no cue
@@ -14,13 +14,13 @@ export function createSpokenGuidance({voice, config, guidance = createGuidance(c
     update(navState, {speedMps, destName, fresh = true} = {}) {
       const g = fresh ? guidance.update(navState, {speedMps}) : null;
       const model = buildInstructionModel(navState, g);
-      if (wasReliable && !model.reliable) voice.stop();     // cut off a cue that is no longer trustworthy
-      wasReliable = model.reliable;
+      if (!model.reliable && cueOut) { voice.stop(); cueOut = false; }   // cut off a cue that is no longer trustworthy
+
       let said = null;
-      if (g?.cue && model.reliable && model.current?.cueStage) { said = cueText(g.cue, destName); voice.say(said); }
+      if (g?.cue && model.reliable && model.current?.cueStage) { said = cueText(g.cue, destName); voice.say(said); cueOut = true; }
       return {model, said};
     },
     // new route, reroute, stop or cancel: forget pending cues and silence anything mid-sentence
-    reset() { guidance.reset(); voice.stop(); wasReliable = true; },
+    reset() { guidance.reset(); voice.stop(); cueOut = false; },
   };
 }

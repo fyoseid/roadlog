@@ -75,14 +75,14 @@ test('skipping thresholds (GPS gap): only the most urgent cue, no stale replays'
 
 test('weak and lost GPS: no cues, speech cut off, cues resume on recovery', async () => {
   const v = fakeVoice(), nav = createNavigator(await lRoute(1500), NAV), sg = createSpokenGuidance({voice: v});
-  let {t} = driveNorth(nav, sg, 12, 0, 1000);
-  assert.equal(v.log.length, 0);
+  let {t} = driveNorth(nav, sg, 12, 0, 1100);
+  assert.equal(v.log.length, 1, 'advance cue spoken');
   const stops = v.stops;
-  const weak = driveNorth(nav, sg, 12, 1012, 1200, t + 1000, {acc: 80});    // crosses the advance threshold on weak fixes
+  const weak = driveNorth(nav, sg, 12, 1112, 1360, t + 1000, {acc: 80});    // crosses the prepare threshold on weak fixes
   assert.equal(weak.out.length, 0, 'no cue on weak fixes');
-  assert.ok(v.stops > stops, 'speech stopped when guidance became unreliable');
-  const ok = driveNorth(nav, sg, 12, 1212, 1495, weak.t + 1000);
-  assert.equal(ok.out.length, 3, 'advance (late), prepare, now after recovery: ' + JSON.stringify(ok.out));
+  assert.equal(v.stops, stops + 1, 'the advance cue was cut off once when guidance became unreliable');
+  const ok = driveNorth(nav, sg, 12, 1372, 1495, weak.t + 1000);
+  assert.equal(ok.out.length, 2, 'prepare (late), now after recovery: ' + JSON.stringify(ok.out));
 });
 
 test('reroute: route replacement resets guidance and silences old cues', async () => {
@@ -117,4 +117,16 @@ test('stop/cancel: reset silences speech and nothing is spoken afterwards for th
   driveNorth(nav, sg, 12, 0, 1100);
   const stops = v.stops; sg.reset();
   assert.equal(v.stops, stops + 1);
+});
+
+test('app messages are not cut off: departure prompt before the first fix, "Route updated" after a reroute', async () => {
+  const v = fakeVoice(), nav = createNavigator(await lRoute(1500), NAV), sg = createSpokenGuidance({voice: v});
+  // real drive started with no GPS yet: watchdog ticks report weak/unknown GPS
+  sg.update(nav.update(null, 0), {destName: 'Home', fresh: false});
+  sg.update(nav.update(null, 1000), {destName: 'Home', fresh: false});
+  assert.equal(v.stops, 0, 'departure prompt must not be stopped by an unreliable start');
+  driveNorth(nav, sg, 12, 0, 300, 2000);
+  sg.reset(); const after = v.stops;                                // reroute: reset, then app says "Route updated"
+  sg.update(nav.update(null, 30000), {destName: 'Home', fresh: false});   // checking route right after
+  assert.equal(v.stops, after, '"Route updated" must not be stopped');
 });
