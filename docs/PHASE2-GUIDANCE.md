@@ -1,6 +1,6 @@
 # Phase 2: Turn-by-turn guidance module
 
-Status: implementation in progress. This document describes the first isolated engine module; it does not authorize app integration or merging into Phase 1.
+Status: navigation engine and Phase 2 app integration are implemented on separate development branches. Claude reports the app integration at `8772d2d` on `phase2-turn-by-turn`; that work has not been merged or deployed. This document describes the engine contract and integration expectations, not a release approval.
 
 ## Ownership boundary
 
@@ -24,7 +24,7 @@ Default thresholds:
 
 Thresholds must satisfy `advanceM >= prepareM >= nowM >= 0`.
 
-By default, passing `context.speedMps` enables adaptive lead distances:
+By default, passing `context.speedMps` enables adaptive lead distances. The app should supply the latest reliable instantaneous GPS fix speed (`fix.speed`) when finite and non-negative; a filtered trip/session speed is a fallback only when the fix speed is unavailable. This avoids smoothing lag during abrupt speed changes:
 - Advance: speed × 35 seconds, clamped to 400–1400m.
 - Prepare: speed × 12 seconds, clamped to 150–500m.
 - Immediate: speed × 2.5 seconds, clamped to 35–100m.
@@ -57,7 +57,7 @@ A cue is emitted at most once per stage per maneuver. When one GPS update skips 
 - A paused update does not consume the pending cue.
 - Malformed coordinates and out-of-order timestamped fixes downgrade GPS to `weak`; the last accepted position may remain available for display, but guidance pauses until a fresh valid fix arrives. The GPS-loss watchdog still expires from the last accepted fix.
 - `depart` steps are not announced by this scheduler; the app may provide a separate start-of-route prompt.
-- Arrival cue is emitted once when the upcoming step is `arrive` and is within `nowM`. The app must still respect Phase 1's arrival confirmation and end-trip logic.
+- Arrival cue is emitted once when the upcoming step is `arrive` and is within `nowM`. This is a guidance announcement, not trip completion. The navigator's `arrived` signal requires a fresh reliable fix, remaining route distance within `NAV.arriveRadiusM`, and GPS distance to the route geometry endpoint within the same radius. The app adds a separate confirmation gate: two consecutive fixes must also be within `ARRIVE_CONFIRM_M` (currently 75m) of the route endpoint or within `NAV.arriveRadiusM` of the destination pin. Both layers must pass before the trip ends. Keep these policies documented together when either threshold changes.
 
 ## Intended app integration
 
