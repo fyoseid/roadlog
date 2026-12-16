@@ -88,7 +88,19 @@ export function stepText(s, destName) {
 
 export function spokenDist(m) {
   const mi = m / 1609.344;
-  if (mi < 0.15) return Math.round(m * 3.28084 / 100) * 100 + ' feet';
+  if (mi < 0.2) return Math.round(m * 3.28084 / 100) * 100 + ' feet';
   if (mi < 0.95) return ({0.25: 'a quarter mile', 0.5: 'half a mile', 0.75: 'three quarters of a mile'})[Math.round(mi * 4) / 4] || 'a quarter mile';
   return Math.round(mi) + (Math.round(mi) === 1 ? ' mile' : ' miles');
+}
+
+// Spoken wording for a guidance cue (js/nav/guidance.js): advance/prepare/now/arrive.
+export function cueText(cue, destName) {
+  if (!cue?.step) return '';
+  const s = cue.step;
+  if (cue.stage === 'arrive') {
+    const side = /left/.test(s.modifier || '') ? ' on the left' : /right/.test(s.modifier || '') ? ' on the right' : ' ahead';
+    return `${destName || 'Your destination'} is${side}`;
+  }
+  const text = stepText(s, destName);
+  return cue.stage === 'now' || !(cue.distanceM > 0) ? text : `In ${spokenDist(cue.distanceM)}, ${text}`;
 }
