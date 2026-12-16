@@ -21,7 +21,7 @@ function fail(code, message, cause) {
 
 function convertRoute(raw, index) {
   if (!Array.isArray(raw.geometry?.coordinates) || raw.geometry.coordinates.length < 2 ||
-      !raw.geometry.coordinates.every(validPoint) ||
+      !raw.geometry.coordinates.every(p => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90) ||
       !Number.isFinite(raw.distance) || !Number.isFinite(raw.duration))
     throw fail('bad_response', 'Routing provider returned an invalid route');
   const geometry = raw.geometry.coordinates.map(([lon, lat]) => [lat, lon]);
