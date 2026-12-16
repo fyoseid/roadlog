@@ -37,7 +37,7 @@ function convertRoute(raw, index) {
     const m = s.maneuver || {};
     const location = Array.isArray(m.location) ? [m.location[1], m.location[0]] : null;
     if (!validPoint(location)) continue;
-    const projected = matchPosition(route, location, {previousSegmentIndex: previousStepSegment, localWindow: 80});
+    const projected = matchPosition(route, location, {previousSegmentIndex: previousStepSegment, localWindow: 80, preferForward: true});
     previousStepSegment = projected.segmentIndex;
     const atM = Math.max(previousStepAtM, projected.alongM);
     previousStepAtM = atM;
