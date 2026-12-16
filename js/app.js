@@ -19,7 +19,14 @@ import * as search from './search.js';
 import * as places from './places.js';
 
 const $ = id => document.getElementById(id);
-const show = (id, on) => $(id).classList.toggle('hide', !on);
+const show = (id, on) => {
+  $(id).classList.toggle('hide', !on);
+  if (id === 'results') {
+    $('closeSearch').classList.toggle('hide', !on);
+    $('searchBackdrop').classList.toggle('hide', !on);
+    $('q').setAttribute('aria-expanded', String(on));
+  }
+};
 const mv = createMapView('map');
 const hudEl = {banner: $('banner'), arrow: $('arrow'), bdist: $('bdist'), binstr: $('binstr'), bthen: $('bthen'), spd: $('spd'), nleft: $('nleft'), nsub: $('nsub'), hud2: $('hud2')};
 
@@ -84,7 +91,30 @@ function searchCenter() {
 }
 const sourceText = s => s === 'gps' ? 'Near your location' : s === 'manual' ? 'Near the point you picked on the map' : s === 'area' ? 'Near this map area' : 'Near the map center (location is off, so distances aren\'t from you)';
 
-q.addEventListener('focus', () => { if (!q.value.trim()) home(); else liveRender(); });
+function dismissSearch() {
+  cancelSearch();
+  show('results', false);
+  q.blur();
+}
+// Capture taps even when the map library stops click propagation.
+document.addEventListener('click', e => {
+  if ($('results').classList.contains('hide') || $('top').contains(e.target)) return;
+  if (!$('saveDialog').classList.contains('hide')) return;
+  dismissSearch();
+}, true);
+$('closeSearch').addEventListener('click', dismissSearch);
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('results').classList.contains('hide') && $('saveDialog').classList.contains('hide')) {
+    e.preventDefault();
+    dismissSearch();
+  }
+});
+q.addEventListener('focus', () => {
+  const v = q.value.trim();
+  if (v.length < 2) home(v);
+  else if (S.q !== v || S.mode !== 'live' || (S.loading && (!S.ctl || S.ctl.signal.aborted))) runSearch(v, 'live');
+  else liveRender();
+});
 q.addEventListener('input', () => {
   const v = q.value.trim(); show('clear', v.length > 0);
   clearTimeout(liveT); clearTimeout(poiT); S.ctl?.abort();
@@ -95,7 +125,6 @@ q.addEventListener('input', () => {
 });
 q.addEventListener('keydown', e => {
   if (e.key === 'Enter') { const v = q.value.trim(); if (v) { clearTimeout(liveT); clearTimeout(poiT); openList(v); } }
-  if (e.key === 'Escape') { cancelSearch(); show('results', false); q.blur(); }
 });
 $('clear').addEventListener('click', () => {
   q.value = ''; show('clear', false); cancelSearch(); S = {q: '', items: [], mode: 'live', idx: 0};
