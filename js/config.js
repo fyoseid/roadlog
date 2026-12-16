@@ -1,0 +1,32 @@
+// All tunable numbers and outside services live here, so a future native app
+// (or a paid provider) can swap them without touching the logic.
+export const SERVICES = {
+  tiles: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+  router: 'https://router.project-osrm.org/route/v1/driving/', // public demo server: no SLA, light use only
+  geocoder: 'https://photon.komoot.io/api/',                  // public Photon: fair use only
+  geocoderFallback: 'https://nominatim.openstreetmap.org/search', // used only if Photon fails, on Enter
+  timeoutMs: 10000,
+};
+
+export const GPS = {
+  maxAccuracyM: 30,        // fixes worse than this never count toward distance or speed records
+  maxSpeedMs: 67,          // ~150 mph: anything faster is treated as a GPS glitch
+  maxAccelMs2: 8,          // ~0-60 mph in 3.4 s: harder jumps between fixes are glitches
+  movingSpeedMs: 1.3,      // ~3 mph: below this the car counts as stopped
+  maxGapS: 30,             // a longer gap between fixes is not counted as moving time
+  sustainSamples: 3,       // top speed must hold for this many fixes in a row
+  speedAgreeMs: 6,         // phone-reported vs position-derived speed must agree within ~13 mph
+  minSampleGapS: 0.5,      // fixes closer together than this are duplicates
+};
+
+export const NAV = {
+  arriveRadiusM: 35,
+  offRouteM: 55,
+  offRouteFixes: 3,
+  rerouteCooldownMs: 12000,
+};
+
+export const STATS = {
+  minTripsForPattern: 3,   // no time-of-day comparison until there are this many matching trips
+  sameDestinationM: 200,
+};

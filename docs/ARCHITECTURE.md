@@ -1,0 +1,83 @@
+# Roadlog architecture
+
+Plain ES modules, no build step, served as-is by GitHub Pages. Leaflet is the only library.
+
+## Modules
+
+| File | Job | Touches DOM? |
+|---|---|---|
+| `js/config.js` | Service URLs and every threshold (GPS filters, arrival radius, stats minimums) | no |
+| `js/format.js` | Miles, minutes, mph, dates | no |
+| `js/geo.js` | Distances, bearings, snapping to the route, thinning a breadcrumb | no |
+| `js/tracker.js` | **GPS measurement**: filters fixes, distance, moving time, validated top speed | no |
+| `js/trip.js` | **Trip lifecycle**: start, feed fixes, live numbers, finished trip record | no |
+| `js/store.js` | **Persistence**: localStorage today, v1 to v2 migration | no |
+| `js/stats.js` | **Destination intelligence** and the lifetime dashboard | no |
+| `js/routing.js` | OSRM routes, Photon search (Nominatim fallback), turn instructions | no |
+| `js/sim.js` | Demo drive: pretend car with acceleration and braking, on its own clock | no |
+| `js/voice.js` | Spoken directions | speech only |
+| `js/mapview.js` | Leaflet map, markers, route line, report mini-map | yes |
+| `js/ui.js` | HTML for preview, driving display, trip report, trips dashboard | yes |
+| `js/app.js` | Wires it together: search, preview, driving, arrival | yes |
+
+The modules marked "no" are the logic a native app would port. They have unit tests (`npm test`).
+
+## Trip record (v2)
+
+One shape everywhere: the driving display and the saved trip both read the same `trip.js` session, so they can't disagree.
+
+| Field | Meaning |
+|---|---|
+| `kind` | `real` or `demo`. Demo trips are never mixed into real stats |
+| `origin`, `dest` | `{lat, lon, label}` / `{name, sub, lat, lon}` |
+| `departedAt`, `arrivedAt` | Wall-clock timestamps (ms) |
+| `estimatedS` | Route estimate when navigation began (A) |
+| `elapsedS` | Real time, departure to arrival (B). For demo: how long you watched |
+| `movingS` | Time the car was moving, above ~3 mph (C) |
+| `simulatedS` | Demo only: time the pretend car took (D) |
+| `estimatedArrivalAt`, `etaDiffS` | Expected arrival, and actual minus estimated (+ = late) |
+| `distanceM`, `plannedDistanceM` | Driven (validated) vs planned |
+| `avgSpeedMs` | distance / trip time (elapsed, or simulated for demo) |
+| `movingAvgMs` | distance / moving time |
+| `maxSpeedMs` | Validated top speed (see below) |
+| `path` | Thinned breadcrumb, at most 400 points |
+| `quality` | GPS samples used and rejected, by reason |
+| `departHour`, `departDow` | For time-of-day and day-of-week comparisons |
+
+"Trip duration" for comparisons is `elapsedS` for real trips and `simulatedS` for demo trips (`store.tripDuration`).
+
+## GPS validation (tracker.js)
+
+- Fixes with accuracy worse than 30 m never count toward distance or speed.
+- Fixes less than 0.5 s apart are duplicates.
+- A jump faster than 150 mph (after allowing for GPS error) is a glitch: no distance. Three in a row re-anchors.
+- A speed only counts toward the record if the phone's reading agrees with the speed implied by position changes, the change from the last good reading is under 8 m/s², and it holds for 3 readings in a row (the record is the lowest of those 3).
+- Parked GPS wobble adds no distance; gaps over 30 s only count as moving if the car covered the ground.
+
+## Destination intelligence (stats.js)
+
+`destinationStats` groups trips within 200 m of the destination. `timePattern` compares by part of day (night, morning, midday, evening) and weekday vs weekend, and returns nothing until there are 3 matching trips. No predictions are made from thinner data.
+
+## Moving to native and the cloud
+
+- **Swift/SwiftUI**: `TripRecord` struct with the fields above. `tracker.js` maps to a `CLLocationManager` delegate (`horizontalAccuracy`, `speed`, `speedAccuracy`, `timestamp`); keep the thresholds in one config. Background tracking needs the "location" background mode and Always permission.
+- **Supabase/Postgres**: one `trips` table with the fields above (`path` as `jsonb` or PostGIS `geography(LineString)`), `user_id uuid references auth.users`, row-level security `user_id = auth.uid()`. `store.js` is the only file that changes: swap localStorage for a local queue that syncs.
+- **Android**: same record and thresholds, `FusedLocationProviderClient`.
+
+## Map services: what's in use and production options
+
+The app uses free public services with no keys. They are fine for a personal prototype but **not for a commercial app**:
+
+| Service | Used for | Limit |
+|---|---|---|
+| OSRM demo server (router.project-osrm.org) | Routes | Volunteer-run, no SLA, light use only; car profile only; no live traffic |
+| Photon (photon.komoot.io) | Search | Public instance, fair use only |
+| Nominatim | Backup search | About 1 request per second, no type-ahead |
+| tile.openstreetmap.org | Map tiles | OSM tile policy forbids heavy or commercial app use |
+
+Recommendation for production:
+1. **Native iOS app**: use Apple MapKit (`MKDirections`): routes, ETA with traffic, and steps, at no per-request cost to iOS apps. Add Mapbox Navigation SDK only if you need richer turn-by-turn than MapKit gives.
+2. **Web/Android, OSM-based and cheap**: a hosted Valhalla/OSRM provider such as Stadia Maps (paid plans allow commercial use; the free plan does not) or GraphHopper, with their vector tiles.
+3. **Full control**: self-host OSRM or Valhalla plus Protomaps tiles on your own server.
+
+Keep the current services until a replacement is configured and tested. Swapping is a change to `config.js` and the response parsing in `routing.js`.
