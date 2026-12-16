@@ -23,7 +23,7 @@ test('progress, remaining distance, ETA and step countdown', async () => {
   assert.equal(s.etaMs, s.remainingS * 1000);
   assert.equal(s.stepIndex, 1); assert.equal(s.step.type, 'turn');
   assert.equal(s.routeState, 'on_route'); assert.equal(s.gps, 'ok'); assert.ok(Number.isInteger(s.segIndex));
-  const t = nav.update(fix(1200, 0, 5, 1000), 1000);
+  let t; for (let k = 1; k <= 45; k++) t = nav.update(fix(300 + k * 20, 0, 5, k * 1000), k * 1000);   // drive to 1200 m at 20 m/s
   assert.equal(t.stepIndex, 2); assert.ok(t.remainingM < s.remainingM);
 });
 

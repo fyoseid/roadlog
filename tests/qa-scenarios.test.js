@@ -1,5 +1,4 @@
 // Navigation QA scenarios (Phase 1 review): provider -> navigator with synthetic roads, driven like app.js does.
-// Tests marked todo are open issues reported for js/nav (ChatGPT); they run but don't fail the suite.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createNavigator} from '../js/nav/progress.js';
@@ -74,7 +73,7 @@ test('long route (150,000 points): each fix is processed quickly', async () => {
   assert.ok((performance.now() - t0) / 100 < 50, 'ms per fix');
 });
 
-test('U-turn route: return leg is followed, no wrong-way reroute after the U-turn', {todo: 'matching keeps snapping to the outbound leg; progress stops at ~990 m and wrong_way fires'}, async () => {
+test('U-turn route: return leg is followed, no wrong-way reroute after the U-turn', async () => {
   const ob = [...north.slice(0, 51), ...north.slice(0, 50).reverse()];
   const n = createNavigator(await mk(ob, [S(ob[0], 'depart'), S(ob[50], 'turn', 'uturn'), S(ob.at(-1), 'arrive')]), NAV);
   let s;
@@ -82,7 +81,7 @@ test('U-turn route: return leg is followed, no wrong-way reroute after the U-tur
   assert.ok(s.alongM > 1700, 'along ' + s.alongM);
 });
 
-test('one GPS jump far ahead does not move progress to the end or report arrival', {todo: 'a single implausible forward jump is accepted; progress stays at the end'}, async () => {
+test('one GPS jump far ahead does not move progress to the end or report arrival', async () => {
   const n = createNavigator(await straight(), NAV);
   for (let t = 0; t < 5; t++) n.update(fx(500 + t * 15, 0, t * 1000), t * 1000);
   n.update(fx(1990, 0, 5000), 5000);                                  // 1.4 km in 1 s
