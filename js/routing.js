@@ -1,39 +1,97 @@
 // Search and routing against public OpenStreetMap services, plus spoken/written turn instructions.
-import {SERVICES} from './config.js';
-import {cumulative, compass} from './geo.js';
+import {SERVICES, NAV} from './config.js';
+import {compass, hav} from './geo.js';
 
-async function getJson(url, opts = {}) {
+// Routing (OSRM today). Produces RouteSets in the shape proposed in docs/NAV-CONTRACT.md.
+// When ChatGPT's js/nav/provider.js lands, the fetch/parse half of this file moves there and
+// only the wording (stepText, spokenDist) stays here.
+const fail = (code, msg) => Object.assign(new Error(msg || code), {code});
+
+async function getJson(url, signal) {
   const ctl = new AbortController();
+  const onAbort = () => ctl.abort();
+  signal?.addEventListener('abort', onAbort);
   const timer = setTimeout(() => ctl.abort(), SERVICES.timeoutMs);
   try {
-    const res = await fetch(url, {...opts, signal: ctl.signal});
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    return await res.json();
-  } finally { clearTimeout(timer); }
+    const res = await fetch(url, {signal: ctl.signal});
+    if (!res.ok) throw fail(res.status === 400 ? 'no_route' : 'network', 'HTTP ' + res.status);
+    try { return await res.json(); } catch (e) { throw fail('bad_response', 'not JSON'); }
+  } catch (e) {
+    if (e.code) throw e;
+    if (signal?.aborted) throw fail('aborted');
+    throw fail(ctl.signal.aborted ? 'timeout' : 'network', e.message);
+  } finally { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); }
 }
 
-export async function route(from, to, tries = 2) {
-  const url = `${SERVICES.router}${from[1]},${from[0]};${to[1]},${to[0]}?overview=full&geometries=geojson&steps=true`;
-  let js, err;
-  for (let i = 0; i < tries; i++) {
-    try { js = await getJson(url); break; } catch (e) { err = e; await new Promise(r => setTimeout(r, 800)); }
+const TYPES = {'depart': 'depart', 'arrive': 'arrive', 'turn': 'turn', 'new name': 'continue', 'continue': 'continue', 'merge': 'merge',
+  'on ramp': 'on_ramp', 'off ramp': 'off_ramp', 'fork': 'fork', 'roundabout': 'roundabout', 'rotary': 'roundabout', 'roundabout turn': 'turn',
+  'exit roundabout': 'exit_roundabout', 'exit rotary': 'exit_roundabout', 'end of road': 'end_of_road', 'notification': 'continue', 'use lane': 'continue'};
+const MODS = {'left': 'left', 'slight left': 'slight_left', 'sharp left': 'sharp_left', 'right': 'right', 'slight right': 'slight_right',
+  'sharp right': 'sharp_right', 'straight': 'straight', 'uturn': 'uturn'};
+const okPt = c => Array.isArray(c) && c.length >= 2 && isFinite(c[0]) && isFinite(c[1]) && Math.abs(c[1]) <= 90 && Math.abs(c[0]) <= 180;
+
+// check an OSRM answer before trusting it
+export function validateOsrm(js) {
+  if (!js || typeof js !== 'object') throw fail('bad_response', 'empty');
+  if (js.code === 'NoRoute' || js.code === 'NoSegment') throw fail('no_route', js.code);
+  if (js.code !== 'Ok' || !Array.isArray(js.routes) || !js.routes.length) throw fail('bad_response', js.code || 'no routes');
+  for (const r of js.routes) {
+    const g = r?.geometry?.coordinates;
+    if (!Array.isArray(g) || g.length < 2 || !g.every(okPt)) throw fail('bad_response', 'geometry');
+    if (!(r.distance >= 0) || !(r.duration >= 0) || !Array.isArray(r.legs)) throw fail('bad_response', 'numbers');
+    for (const l of r.legs) if (!Array.isArray(l.steps) || !l.steps.every(s => s?.maneuver && okPt(s.maneuver.location))) throw fail('bad_response', 'steps');
   }
-  if (!js) throw Object.assign(new Error('unreachable'), {cause: err});
-  if (js.code !== 'Ok' || !js.routes?.length) throw new Error(js.code === 'NoRoute' ? 'noroute' : 'bad');
-  const r = js.routes[0];
-  const coords = r.geometry.coordinates.map(c => [c[1], c[0]]);
-  const cum = cumulative(coords);
-  const out = {coords, cum, distance: r.distance, duration: r.duration, lastI: 0, steps: [], summary: r.legs.map(l => l.summary).filter(Boolean).join(', ')};
-  let acc = 0;
-  for (const s of r.legs.flatMap(l => l.steps)) {
-    out.steps.push({type: s.maneuver.type, mod: s.maneuver.modifier, exit: s.maneuver.exit, bearing: s.maneuver.bearing_after,
-      name: s.name, ref: s.ref, dest: s.destinations, exits: s.exits, at: acc, dist: s.distance, dur: s.duration, said: {}});
-    acc += s.distance;
-  }
-  const k = acc ? cum[cum.length - 1] / acc : 1;
-  for (const s of out.steps) s.at *= k;
-  return out;
+  return js;
 }
+
+// OSRM route -> contract Route (plus the older field names the app and demo drive still read)
+export function fromOsrm(r, i) {
+  const geometry = r.geometry.coordinates.map(c => [c[1], c[0]]);
+  const cumM = [0];
+  for (let k = 1; k < geometry.length; k++) cumM.push(cumM[k - 1] + hav(geometry[k - 1], geometry[k]));
+  let s = 90, w = 180, n = -90, e = -180;
+  for (const [la, lo] of geometry) { s = Math.min(s, la); n = Math.max(n, la); w = Math.min(w, lo); e = Math.max(e, lo); }
+  // place each maneuver on the line by walking forward to its nearest vertex
+  let from = 0;
+  const steps = r.legs.flatMap(l => l.steps).map((st, index) => {
+    const loc = [st.maneuver.location[1], st.maneuver.location[0]];
+    let best = from, bestD = Infinity;
+    for (let k = from; k < geometry.length; k++) { const d = hav(loc, geometry[k]); if (d < bestD) { bestD = d; best = k; } if (d > bestD + 2000) break; }
+    from = best;
+    const type = TYPES[st.maneuver.type] || 'continue';
+    const modifier = st.maneuver.modifier ? (MODS[st.maneuver.modifier] || null) : null;
+    return {index, type: modifier === 'uturn' && type === 'continue' ? 'turn' : type, modifier, location: loc, atM: cumM[best],
+      distanceM: st.distance, durationS: st.duration, name: st.name || '', ref: st.ref || '', destinations: st.destinations || '', exits: st.exits || '',
+      roundaboutExit: st.maneuver.exit ?? null, bearingAfter: st.maneuver.bearing_after ?? null,
+      // legacy names (sim.js, current progress code): remove once js/nav/* takes over
+      at: cumM[best], dist: st.distance, dur: st.duration, mod: st.maneuver.modifier, said: {}};
+  });
+  const route = {id: 'r' + i, provider: 'osrm', trafficAware: false, distanceM: r.distance, durationS: r.duration,
+    summary: r.legs.map(l => l.summary).filter(Boolean).join(', '), geometry, cumM, bounds: [[s, w], [n, e]], steps,
+    // legacy names
+    coords: geometry, cum: cumM, distance: r.distance, duration: r.duration, lastI: 0};
+  return route;
+}
+
+// RouteSet: best route first, then alternatives the provider offers (the public OSRM demo usually gives none)
+export async function routes(from, to, {alternatives = true, signal, tries = 2} = {}) {
+  const url = `${SERVICES.router}${from[1].toFixed(6)},${from[0].toFixed(6)};${to[1].toFixed(6)},${to[0].toFixed(6)}?overview=full&geometries=geojson&steps=true${alternatives ? '&alternatives=3' : ''}`;
+  let err;
+  for (let i = 0; i < tries; i++) {
+    try {
+      const js = validateOsrm(await getJson(url, signal));
+      return {routes: js.routes.slice(0, NAV.maxAlternatives || 3).map(fromOsrm), origin: from, destination: to, requestedAt: Date.now()};
+    } catch (e) {
+      err = e;
+      if (['aborted', 'no_route', 'bad_response'].includes(e.code)) break;
+      await new Promise(r => setTimeout(r, 800));
+    }
+  }
+  throw err;
+}
+
+// one route (kept for callers that only need the best one)
+export async function route(from, to, tries = 2, signal) { return (await routes(from, to, {alternatives: false, tries, signal})).routes[0]; }
 
 export async function search(q, near, explicit = false) {
   try {
@@ -61,20 +119,21 @@ export function stepText(s, destName) {
   if (!s) return '';
   const road = s.name && s.ref && !s.name.includes(s.ref) ? `${s.name} (${s.ref})` : (s.name || s.ref || '');
   const onto = road ? ' onto ' + road : '';
-  const turn = {'uturn': 'Make a U-turn', 'sharp right': 'Turn sharp right', 'right': 'Turn right', 'slight right': 'Bear right', 'straight': 'Go straight',
-    'slight left': 'Bear left', 'left': 'Turn left', 'sharp left': 'Turn sharp left'}[s.mod] || 'Continue';
-  const side = /left/.test(s.mod || '') ? 'left' : /right/.test(s.mod || '') ? 'right' : '';
+  const m = s.modifier;
+  const turn = {'uturn': 'Make a U-turn', 'sharp_right': 'Turn sharp right', 'right': 'Turn right', 'slight_right': 'Bear right', 'straight': 'Go straight',
+    'slight_left': 'Bear left', 'left': 'Turn left', 'sharp_left': 'Turn sharp left'}[m] || 'Continue';
+  const side = /left/.test(m || '') ? 'left' : /right/.test(m || '') ? 'right' : '';
   switch (s.type) {
-    case 'depart': return `Head ${compass(s.bearing || 0)}${road ? ' on ' + road : ''}`;
+    case 'depart': return `Head ${compass(s.bearingAfter || 0)}${road ? ' on ' + road : ''}`;
     case 'arrive': return 'Arrive at ' + (destName || 'your destination') + (side ? `, on the ${side}` : '');
-    case 'new name': case 'continue': return (side || s.mod === 'uturn' ? turn : 'Continue') + (road ? (side ? ' onto ' : ' on ') + road : '');
+    case 'continue': return (side || m === 'uturn' ? turn : 'Continue') + (road ? (side ? ' onto ' : ' on ') + road : '');
     case 'merge': return 'Merge' + (side ? ' ' + side : '') + onto;
-    case 'on ramp': return 'Take the ramp' + (side ? ' on the ' + side : '') + (road ? ' to ' + road : s.dest ? ' toward ' + s.dest : '');
-    case 'off ramp': return 'Take exit' + (s.exits ? ' ' + s.exits.split(';')[0] : '') + (side ? ' on the ' + side : '') + (s.dest ? ' toward ' + s.dest : road ? ' to ' + road : '');
+    case 'on_ramp': return 'Take the ramp' + (side ? ' on the ' + side : '') + (road ? ' to ' + road : s.destinations ? ' toward ' + s.destinations : '');
+    case 'off_ramp': return 'Take exit' + (s.exits ? ' ' + s.exits.split(';')[0] : '') + (side ? ' on the ' + side : '') + (s.destinations ? ' toward ' + s.destinations : road ? ' to ' + road : '');
     case 'fork': return 'Keep ' + (side || 'straight') + ' at the fork' + onto;
-    case 'roundabout': case 'rotary': return `At the roundabout, take the ${ord(s.exit || 1)} exit${onto}`;
-    case 'exit roundabout': case 'exit rotary': return 'Exit the roundabout' + onto;
-    case 'end of road': return turn + ' at the end of the road' + onto;
+    case 'roundabout': return `At the roundabout, take the ${ord(s.roundaboutExit || 1)} exit${onto}`;
+    case 'exit_roundabout': return 'Exit the roundabout' + onto;
+    case 'end_of_road': return turn + ' at the end of the road' + onto;
     default: return turn + onto;
   }
 }
