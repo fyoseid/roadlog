@@ -59,7 +59,7 @@ export function createNavigator(inputRoute, config = {}) {
     const toManeuverM = Math.max(0, atM - measuredProgress);
     const destination = route.geometry[route.geometry.length - 1];
     const destinationDistanceM = lastFix ? hav([lastFix.lat, lastFix.lon], destination) : Infinity;
-    const arrived = remainingM <= cfg.arriveRadiusM && destinationDistanceM <= cfg.arriveRadiusM;
+    const arrived = gps === 'ok' && remainingM <= cfg.arriveRadiusM && destinationDistanceM <= cfg.arriveRadiusM;
     return {
       alongM: measuredProgress, remainingM, remainingS,
       etaMs: finite(nowMs) ? nowMs + remainingS * 1000 : null,
