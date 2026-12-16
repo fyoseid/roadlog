@@ -93,8 +93,18 @@ export function createNavigator(inputRoute, config = {}) {
         : nowMs - lastFixAt >= cfg.gpsLostS * 1000) gps = 'lost';
       return snapshot(nowMs);
     }
-    if (!validFix(fix)) return snapshot(nowMs);
-    if (finite(fix.t) && lastFixAt != null && fix.t < lastFixAt) return snapshot(nowMs);
+    if (!validFix(fix)) {
+      // Never let malformed coordinates preserve an earlier "GPS ok" state.
+      // Keep the last accepted position for display, but pause guidance until
+      // a fresh, valid fix arrives. The watchdog can still progress to "lost".
+      gps = 'weak';
+      return snapshot(nowMs);
+    }
+    if (finite(fix.t) && lastFixAt != null && fix.t < lastFixAt) {
+      // Out-of-order fixes are stale data, not evidence of a current position.
+      gps = 'weak';
+      return snapshot(nowMs);
+    }
     // Any fresh, valid fix keeps the GPS watchdog alive, even when its accuracy is weak.
     lastFixAt = finite(fix.t) ? fix.t : nowMs;
     if (!finite(fix.acc) || fix.acc > cfg.weakAccuracyM) {
