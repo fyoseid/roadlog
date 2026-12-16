@@ -103,7 +103,8 @@ test('road data cache is rate-limited, expires and clears on reset',async()=>{
  const client=createRoadInfo({now:()=>now,fetcher:async()=>{calls++;return {ok:true,json:async()=>({elements:[{type:'way',id:1,tags:{maxspeed:'35 mph'},geometry:coords.map(([lat,lon])=>({lat,lon}))}]})}}});
  await client.refresh(f);assert.equal(client.current(f,'on_route').limit,35);
  await client.refresh(f);assert.equal(calls,1);
- now=62000;assert.equal(client.current(f,'on_route').limit,null);
+ now=62000;assert.equal(client.current(f,'on_route').limit,35);   // tiles are kept 30 min (Claude, roadinfo cache)
+ now=1000+31*60000;assert.equal(client.current(f,'on_route').limit,null);
  client.reset();assert.deepEqual(client.current(f,'on_route'),{limit:null,signs:[]});
 });
 

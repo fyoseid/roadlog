@@ -6,7 +6,7 @@ import {installSheetGestures} from './sheets.js';
 import * as store from './store.js';
 import {destinationStats, timePattern, lifetime, near} from './stats.js';
 import * as routing from './routing.js';
-import {createRerouteGate} from './reroute.js';
+import {createRerouteGate, rerouteDecision} from './reroute.js';
 import {createNavigator} from './nav/progress.js';
 import {createSpokenGuidance} from './speech.js';
 import {createSession} from './trip.js';
@@ -406,7 +406,7 @@ function onDriveFix(fix) {
   const reliable=st.fixAccepted && st.gps==='ok';
   if(reliable && Number.isFinite(fix.lat)&&Number.isFinite(fix.lon)) {
     updateCompass(fix,live.heading);
-    if(!drive.demo)drive.road.refresh(fix);
+    if(!drive.demo){const a=st.alongM||0;drive.road.refresh(fix,{points:[600,1400].map(m=>pointAt(r,Math.min(a+m,r.cum[r.cum.length-1])))});}   // fetch road data ahead along the route
   } else updateCompass(null);
   updateRoad();
   const p = [fix.lat, fix.lon];
@@ -440,20 +440,23 @@ function maybeReroute(p, heading) {
   if (drive.gate.allow(Date.now(), drive.gps)) reroute(p, heading);
 }
 async function reroute(p, heading) {
-  const d = drive, ctl = d.gate.begin(Date.now());
+  const d = drive, ctl = d.gate.begin(Date.now()); let ok = false;
   toast('Finding a new route…', 2000);
   try {
     const set = await routing.rerouteRoutes(p, [dest.lat, dest.lon], {signal:ctl.signal, heading});
     if (drive !== d || ctl.signal.aborted) return;
+    const decision = rerouteDecision(d.latestState, {from: p, fix: d.latestFix, nowMs: Date.now()});
+    if (decision === 'on_route') { ok = true; return; }   // back on the route meanwhile: keep it
+    if (decision !== 'apply') { ok = undefined; return; } // weak GPS or moved on: keep the old route, ask again later
     const r = set.routes[0];
     d.route = r; route = r; routeSet=set; routeSel=0; routeOrigin={ll:p,real:true};
     d.arriveHits=0;d.nav.setRoute(r); d.guide.reset();mv.drawRoute(r);
     $('routeinfo').textContent=set.routes.length===1?'Route updated · 1 route available':`Fastest estimate selected · ${set.routes.length} routes compared`;
     show('routeinfo',true);
-    voice.say('Route updated');
+    voice.say('Route updated'); ok = true;
   } catch (e) {
     if (e.code !== 'aborted' && drive === d) toast('Could not update the route. It will try again.');
-  } finally { d.gate.end(ctl); }
+  } finally { d.gate.end(ctl, ok); }   // failures make the next try wait longer
 }
 function endUi() {
   if (drive?.sim) drive.sim.stop();
