@@ -55,6 +55,7 @@ A cue is emitted at most once per stage per maneuver. When one GPS update skips 
 - Guidance is paused unless `navState.gps === 'ok'`.
 - Guidance is paused when `navState.routeState` is `uncertain` or `off_route`.
 - A paused update does not consume the pending cue.
+- Malformed coordinates and out-of-order timestamped fixes downgrade GPS to `weak`; the last accepted position may remain available for display, but guidance pauses until a fresh valid fix arrives. The GPS-loss watchdog still expires from the last accepted fix.
 - `depart` steps are not announced by this scheduler; the app may provide a separate start-of-route prompt.
 - Arrival cue is emitted once when the upcoming step is `arrive` and is within `nowM`. The app must still respect Phase 1's arrival confirmation and end-trip logic.
 
