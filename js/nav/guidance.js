@@ -25,9 +25,9 @@ export function createGuidance(config = {}) {
   function update(navState, context = {}) {
     // Longer lead distances at highway speeds; conservative caps keep cues
     // useful without sending absurdly early announcements.
-    const speedMps = finite(context.speedMps) && context.speedMps > 0
-      ? context.speedMps : 0;
-    const dynamic = context.adaptive === false ? null : {
+    const hasSpeed = finite(context.speedMps) && context.speedMps > 0;
+    const speedMps = hasSpeed ? context.speedMps : 0;
+    const dynamic = context.adaptive === false || !hasSpeed ? null : {
       advanceM: clamp(speedMps * 35, 400, 1400),
       prepareM: clamp(speedMps * 12, 150, 500),
       nowM: clamp(speedMps * 2.5, 35, 100),
