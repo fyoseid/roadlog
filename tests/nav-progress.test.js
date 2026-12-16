@@ -59,3 +59,12 @@ test('does not report arrival when route progress is near the end but GPS is out
   assert.ok(s.remainingM<10,'test fix should be near route end: '+s.remainingM);
   assert.equal(s.arrived,false,'being near the final route segment is not enough');
 });
+
+test('weak GPS cannot leave a stale arrival state active',()=>{
+  const nav=createNavigator(route,{arriveRadiusM:35});
+  const atEnd=nav.update({lat:38.002,lon:-94,acc:5,speed:0,t:1000},1000);
+  assert.equal(atEnd.arrived,true);
+  const weak=nav.update({lat:38.001,lon:-94,acc:120,speed:0,t:2000},2000);
+  assert.equal(weak.gps,'weak');
+  assert.equal(weak.arrived,false);
+});
