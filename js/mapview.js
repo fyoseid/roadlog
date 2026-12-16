@@ -1,6 +1,7 @@
 // Everything Leaflet: the main map, markers, the route line and the small report map.
 import {SERVICES} from './config.js';
 import {roadlogStyle} from './mapstyle.js';
+import {signVisual} from './road-sign-ui.js';
 
 const ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · <a href="https://project-osrm.org">OSRM</a> · <a href="https://photon.komoot.io">Photon</a>';
 const VECTOR_ATTR = '<a href="https://openfreemap.org">OpenFreeMap</a> · <a href="https://www.openmaptiles.org/">OpenMapTiles</a> · ' + ATTR;
@@ -81,9 +82,9 @@ export function createMapView(el) {
       if (!signs?.length) return;
       roadLayer=L.layerGroup().addTo(map);
       for (const sign of signs) {
-        const stop=sign.type==='stop';
-        const html=stop?'<span class="road-stop">STOP</span>':'<span class="road-signal"><i></i><i></i><i></i></span>';
-        L.marker([sign.lat,sign.lon],{interactive:false,keyboard:false,title:stop?'Mapped stop sign':'Mapped traffic signal (not live)',icon:L.divIcon({className:'road-symbol',html,iconSize:[26,26],iconAnchor:[13,13]})}).addTo(roadLayer);
+        const visual=signVisual(sign.type);
+        if(!visual || !Number.isFinite(sign.lat)||!Number.isFinite(sign.lon)) continue;
+        L.marker([sign.lat,sign.lon],{interactive:false,keyboard:false,title:'Mapped '+visual.label.toLowerCase()+' (not live)',icon:L.divIcon({className:'road-symbol',html:visual.html,iconSize:[28,28],iconAnchor:[14,14]})}).addTo(roadLayer);
       }
     },
     clearMe() { if (me) map.removeLayer(me); if (acc) map.removeLayer(acc); me = acc = null; },
