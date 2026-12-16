@@ -9,7 +9,8 @@ button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid
 .hide{display:none!important}
 #map{position:fixed;inset:0;z-index:0;background:#e9edec}
 /* calmer basemap: OSM's colours toned down so the route stands out */
-#map .leaflet-tile-pane{filter:saturate(.42) contrast(1.04) brightness(1.04)}
+#map{background:#eeede8}
+#map.raster .leaflet-tile-pane{filter:saturate(.42) contrast(1.04) brightness(1.04)}
 .leaflet-control-attribution{font-size:10px;background:rgba(255,255,255,.75)!important}
 
 /* search */
@@ -141,3 +142,30 @@ button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid
 #modal p{margin:8px 0;color:#2e3a39}
 #toast{position:fixed;left:50%;transform:translateX(-50%);top:calc(84px + var(--sat));z-index:950;background:#16201f;color:#fff;border-radius:14px;padding:10px 16px;font-size:15px;max-width:90vw;box-shadow:0 4px 14px rgba(0,0,0,.3)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* search */
+#results{max-height:min(64vh,560px)}
+#results .res,.reslist .res{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:12px;align-items:start;width:100%;text-align:left;padding:11px 16px;border-bottom:1px solid var(--line)}
+.reslist .res{padding:11px 4px}
+.res:hover,.res.sel{background:var(--soft)}
+.res .ic{width:34px;height:34px;border-radius:50%;background:#e8f2f0;display:grid;place-items:center}
+.res .tx{display:flex;flex-direction:column;min-width:0}
+.res b{font-weight:600;line-height:1.25}
+.res small{color:var(--mute);font-size:14px;line-height:1.35}
+.res .st{display:flex;gap:10px;flex-wrap:wrap}
+.res em,.sub em{font-style:normal;font-weight:600}
+.op{color:var(--good)}.cl{color:var(--bad)}.hv{color:var(--teal2)}
+.res .dm{font-size:14px;font-weight:600;color:var(--ink);padding-top:2px;white-space:nowrap}
+.res.all b{color:var(--teal2)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;padding:12px 14px}
+.chipbtn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--bg);border-radius:20px;min-height:38px;padding:0 12px 0 10px;font-weight:600;font-size:14px}
+.chipbtn:hover{background:var(--soft)}
+#results .note{padding:10px 16px 6px;font-size:13px;font-weight:600;color:var(--mute)}
+.note.load{display:flex;align-items:center;gap:8px;padding:12px 16px;color:var(--mute);font-size:14px}
+.spin{width:16px;height:16px;border-radius:50%;border:2px solid #cfd8d6;border-top-color:var(--teal2);animation:spin .8s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.link{color:var(--teal2);font-weight:600;text-decoration:underline;min-height:32px}
+#areabtn{position:fixed;left:50%;transform:translateX(-50%);top:calc(76px + var(--sat));z-index:550;background:var(--bg);color:var(--teal2);font-weight:600;border-radius:22px;min-height:44px;padding:0 18px;box-shadow:0 2px 10px rgba(0,0,0,.18)}
+.resm{width:26px;height:26px;border-radius:50%;background:#fff;border:2.5px solid var(--teal2);color:var(--teal2);font:700 12px/21px "Barlow Semi Condensed",sans-serif;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.3)}
+.resm.on{width:34px;height:34px;line-height:29px;font-size:15px;background:var(--accent);border-color:#fff;color:#fff}
+#list{max-height:52vh;max-height:52dvh}

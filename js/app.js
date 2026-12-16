@@ -10,6 +10,8 @@ import {createMapView, miniMap} from './mapview.js';
 import {voice} from './voice.js';
 import * as ui from './ui.js';
 import * as f from './format.js';
+import * as search from './search.js';
+import * as places from './places.js';
 
 const $ = id => document.getElementById(id);
 const show = (id, on) => $(id).classList.toggle('hide', !on);
@@ -23,9 +25,9 @@ let follow = true, gpsDenied = false, firstFix = true, wakeLock = null, mini = n
 
 let toastT;
 function toast(msg, ms = 3500) { const t = $('toast'); t.textContent = msg; t.classList.remove('hide'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hide'), ms); }
-function sheet(id) { for (const s of ['preview', 'trips', 'report']) show(s, s === id); placeFabs(); }
+function sheet(id) { for (const s of ['preview', 'trips', 'report', 'list']) show(s, s === id); if (id !== 'list') show('areabtn', false); placeFabs(); }
 function placeFabs() {
-  const open = ['preview', 'trips', 'report'].find(s => !$(s).classList.contains('hide'));
+  const open = ['preview', 'trips', 'report', 'list'].find(s => !$(s).classList.contains('hide'));
   const h = open ? $(open).offsetHeight : 0;
   show('fabs', !drive && h < innerHeight * 0.6); // a tall sheet covers the buttons, so hide them
   $('fabs').style.bottom = open ? (h + 14) + 'px' : '';
@@ -38,7 +40,7 @@ function startGps() {
   navigator.geolocation.watchPosition(pos => {
     const c = pos.coords;
     const fix = {lat: c.latitude, lon: c.longitude, acc: c.accuracy, speed: c.speed, t: pos.timestamp || Date.now()};
-    me = fix;
+    me = fix; manual = null;
     if (drive && !drive.demo) return onDriveFix(fix);
     if (drive) return; // demo owns the car icon
     mv.setMe([fix.lat, fix.lon], fix.acc);
@@ -47,69 +49,182 @@ function startGps() {
   {enableHighAccuracy: true, maximumAge: 1000, timeout: 20000});
 }
 
-/* ---------- search ---------- */
-let searchT, seq = 0, shown = [];
+/* ---------- search: nearby-first, as you type ---------- */
+let manual = null;          // a start point picked on the map when location is off
+let S = {q: '', items: [], mode: 'live', idx: 0, ctl: null, center: null};
+let liveT, poiT;
 const q = $('q');
-q.addEventListener('input', () => {
-  const v = q.value.trim(); show('clear', v.length > 0); clearTimeout(searchT);
-  if (v.length < 3) return savedPlaces(v);
-  searchT = setTimeout(() => search(v, false), 400);
-});
-q.addEventListener('focus', () => { if (q.value.trim().length < 3) savedPlaces(q.value.trim()); });
-q.addEventListener('keydown', e => { if (e.key === 'Enter') { clearTimeout(searchT); const v = q.value.trim(); if (v) search(v, true); } if (e.key === 'Escape') show('results', false); });
-$('clear').addEventListener('click', () => { q.value = ''; show('clear', false); show('results', false); if (!drive) clearRoute(); q.focus(); });
+const addrCache = new Map();
 
-function results(items, note) {
-  shown = items;
-  const icon = h => h ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#13665f" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>'
-    : '<svg width="16" height="16" viewBox="0 0 24 24" fill="#5d6967"><path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6a2.5 2.5 0 0 1 0 5.5z"/></svg>';
-  $('results').innerHTML = (note ? `<div class="note">${f.esc(note)}</div>` : '') +
-    items.map((it, i) => `<button data-i="${i}" role="option"><span class="pin${it.hist ? ' hist' : ''}">${icon(it.hist)}</span><span><b>${f.esc(it.name)}</b><small>${f.esc(it.line ?? it.sub)}</small></span></button>`).join('');
-  show('results', items.length > 0 || !!note);
+function searchCenter() {
+  if (me) return {ll: [me.lat, me.lon], source: 'gps'};
+  if (manual) return {ll: [manual.lat, manual.lon], source: 'manual'};
+  const c = mv.map.getCenter(); return {ll: [c.lat, c.lng], source: 'map'};
 }
-function savedPlaces(v) {
-  const real = lifetime(store.byKind('real'))?.groups || [], demo = lifetime(store.byKind('demo'))?.groups || [];
-  const demoOnly = demo.filter(g => !real.some(r => near(r.trips[0], g.dest.lat, g.dest.lon)));
-  const items = [...real.map(g => ({g, demo: false})), ...demoOnly.map(g => ({g, demo: true}))]
-    .filter(({g}) => !v || g.dest.name.toLowerCase().includes(v.toLowerCase())).slice(0, 6)
-    .map(({g, demo}) => {
-      const last = g.trips.reduce((a, b) => b.arrivedAt > a.arrivedAt ? b : a);
-      return {...g.dest, hist: true, line: demo ? `Demo drives only · ${g.trips.length}` : `${g.trips.length} trip${g.trips.length > 1 ? 's' : ''} · last ${f.dur(store.tripDuration(last))} · ${f.date(last.arrivedAt)}`};
-    });
-  if (!items.length) return show('results', false);
-  results(items, 'Places you\'ve driven to');
+const sourceText = s => s === 'gps' ? 'Near your location' : s === 'manual' ? 'Near the point you picked on the map' : s === 'area' ? 'Near this map area' : 'Near the map center (location is off, so distances aren\'t from you)';
+
+q.addEventListener('focus', () => { if (!q.value.trim()) home(); else liveRender(); });
+q.addEventListener('input', () => {
+  const v = q.value.trim(); show('clear', v.length > 0);
+  clearTimeout(liveT); clearTimeout(poiT); S.ctl?.abort();
+  if (v.length < 2) { S.items = []; S.q = ''; return home(v); }
+  S = {...S, q: v, items: [], loading: true, error: '', mode: 'live', idx: 0};
+  liveRender();
+  liveT = setTimeout(() => runSearch(v, 'live'), 350);   // debounced: no request per keystroke
+});
+q.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { const v = q.value.trim(); if (v) { clearTimeout(liveT); clearTimeout(poiT); openList(v); } }
+  if (e.key === 'Escape') { show('results', false); q.blur(); }
+});
+$('clear').addEventListener('click', () => {
+  q.value = ''; show('clear', false); S.ctl?.abort(); S = {q: '', items: [], mode: 'live', idx: 0};
+  mv.clearResults(); if (!drive) clearRoute(); q.focus(); home();
+});
+
+function home(filter = '') {
+  const past = (lifetime(store.byKind('real'))?.groups || []).map(g => { const t = g.trips.reduce((a, b) => b.arrivedAt > a.arrivedAt ? b : a); return {...g.dest, at: t.arrivedAt, trips: g.trips.length}; });
+  const rec = [...places.recent(), ...past].sort((a, b) => b.at - a.at).filter((p, i, a) => a.findIndex(x => hav([x.lat, x.lon], [p.lat, p.lon]) < 150) === i);
+  const match = p => !filter || p.name.toLowerCase().includes(filter.toLowerCase());
+  $('results').innerHTML = ui.searchHome({cats: search.CATEGORIES, saved: places.saved().filter(match).slice(0, 5), recent: rec.filter(match).slice(0, 6), gpsOff: !me, manual: !!manual, center: searchCenter().ll, tripsAt: p => destinationStats(store.byKind('real'), p.lat, p.lon)?.visits || 0});
+  show('results', true);
 }
-async function search(v, explicit) {
-  const my = ++seq;
-  results([], 'Searching…');
-  const c = me ? [me.lat, me.lon] : [mv.map.getCenter().lat, mv.map.getCenter().lng];
+function liveRender() {
+  const cats = search.suggestCategories(S.q);
+  $('results').innerHTML = ui.searchLive({q: S.q, cats, items: S.items.slice(0, 8), loading: S.loading, error: S.error, more: S.items.length > 0, source: sourceText(S.center?.source || searchCenter().source), visits: visitsFor});
+  show('results', true);
+}
+const visitsFor = r => destinationStats(store.byKind('real'), r.lat, r.lon)?.visits || 0;
+
+async function runSearch(v, mode, idx = 0, centerOverride) {
+  S.ctl?.abort();
+  const ctl = new AbortController();
+  const center = centerOverride || searchCenter();
+  const intent = search.intentOf(v);
+  S = {q: v, intent, items: [], mode, idx, ctl, center, loading: true, error: ''};
+  const radii = search.radiiFor(intent.kind);
+  const draw = () => { if (S.ctl !== ctl) return; S.items = S.items.map(r => search.withStatus(r)); mode === 'list' ? listRender() : liveRender(); };
+  draw();
   try {
-    const items = await routing.search(v, c, explicit);
-    if (my !== seq) return;
-    const saved = lifetime(store.byKind('real'))?.groups || [];
-    for (const it of items) { const g = saved.find(g => near(g.trips[0], it.lat, it.lon)); if (g) { it.hist = true; it.line = `${it.sub ? it.sub + ' · ' : ''}${g.trips.length} past trip${g.trips.length > 1 ? 's' : ''}`; } }
-    results(items, items.length ? '' : 'No places found. Try adding a city or state.');
-  } catch (e) { if (my === seq) results([], explicit ? 'Search isn\'t reachable right now. Check your connection.' : 'Search isn\'t reachable right now. Press Enter to try a backup search.'); }
+    if (intent.kind === 'category') {
+      let items = [];
+      // start close, widen until there are enough places
+      for (; idx < radii.length; idx++) { items = await search.searchCategory(intent.cat, center.ll, radii[idx], ctl.signal); if (items.length >= 6) break; }
+      S.idx = Math.min(idx, radii.length - 1); S.items = items.slice(0, 60);
+    } else {
+      const [near, wide] = await Promise.allSettled([
+        search.searchPhoton(v, center.ll, {bboxKm: 40, signal: ctl.signal}),
+        search.searchPhoton(v, center.ll, {signal: ctl.signal}),
+      ]);
+      if (ctl.signal.aborted) return;
+      const photon = [...(near.value || []), ...(wide.value || [])];
+      S.items = search.rank(photon, intent.text, intent.kind);
+      if (near.status === 'rejected' && wide.status === 'rejected') S.error = 'search';
+      if (intent.kind === 'text') {
+        // business names: look for real branches around the center, widening if needed
+        S.loading = true; draw();
+        if (mode === 'live') await new Promise(r => { poiT = setTimeout(r, 500); ctl.signal.addEventListener('abort', r); });
+        if (ctl.signal.aborted) return;
+        let pois = [];
+        try {
+          for (; idx < radii.length; idx++) { pois = await search.searchNamesNearby(intent.text, center.ll, radii[idx], ctl.signal); if (pois.length >= 3) break; }
+          S.idx = Math.min(idx, radii.length - 1);
+          if (pois.length) S.error = '';
+        } catch (e) { if (ctl.signal.aborted) return; S.poiError = true; }
+        S.items = search.rank([...pois, ...photon], intent.text, intent.kind);
+      }
+    }
+  } catch (e) {
+    if (ctl.signal.aborted) return;
+    S.error = 'search';
+  }
+  if (S.ctl !== ctl) return;
+  S.loading = false;
+  draw();
+  if (mode === 'list') showMarkers(true);
+  fillAddresses(ctl);
+}
+// some businesses have no address in OpenStreetMap: look one up for the first few
+async function fillAddresses(ctl) {
+  for (const r of S.items.slice(0, 8)) {
+    if (r.address || ctl.signal.aborted) continue;
+    if (addrCache.has(r.id)) { r.address = addrCache.get(r.id); continue; }
+    try { r.address = await search.reverse(r, ctl.signal); addrCache.set(r.id, r.address); } catch (e) { addrCache.set(r.id, ''); }
+  }
+  if (!ctl.signal.aborted && S.ctl === ctl) (S.mode === 'list' ? listRender() : liveRender());
+}
+
+function openList(v) {
+  show('results', false); q.blur();
+  if (S.q === v && S.items.length && !S.loading) { S.mode = 'list'; listRender(); showMarkers(true); }
+  else runSearch(v, 'list');
+  sheet('list');
+}
+function listRender() {
+  const radii = search.radiiFor(S.intent?.kind);
+  $('list').innerHTML = ui.searchList({q: S.q, intent: S.intent, items: S.items, loading: S.loading, error: S.error, poiError: S.poiError,
+    source: sourceText(S.center?.source), radiusKm: radii[S.idx] / 1000, wider: S.idx < radii.length - 1 ? radii[S.idx + 1] / 1000 : 0, visits: visitsFor, sel: S.sel});
+  sheet('list');
+}
+function showMarkers(fit) {
+  mv.showResults(S.items.slice(0, 40), i => pick(i, 'map'));
+  if (fit && S.items.length) mv.fitResults(S.items.slice(0, 12).concat(S.center ? [{lat: S.center.ll[0], lon: S.center.ll[1]}] : []), 80, $('list').offsetHeight + 20);
+  S.movedFrom = mv.map.getCenter();
+}
+function pick(i, from) {
+  const r = S.items[i]; if (!r) return;
+  S.sel = i; mv.highlight(i);
+  show('results', false); q.blur(); q.value = r.name; show('clear', true);
+  chooseDest({name: r.name, sub: r.address, lat: r.lat, lon: r.lon, category: r.category, status: r.status, distM: r.distM, fromList: S.mode === 'list' || from === 'map'});
 }
 $('results').addEventListener('click', e => {
-  const b = e.target.closest('button[data-i]'); if (!b) return;
-  const it = shown[+b.dataset.i];
-  show('results', false); q.blur(); q.value = it.name; show('clear', true);
-  chooseDest({name: it.name, sub: it.sub, lat: it.lat, lon: it.lon});
+  const b = e.target.closest('[data-pick],[data-cat],[data-place],[data-act]'); if (!b) return;
+  if (b.dataset.pick != null) return pick(+b.dataset.pick, 'live');
+  if (b.dataset.cat) { const c = search.CATEGORIES.find(c => c.id === b.dataset.cat); q.value = c.label; show('clear', true); return openList(c.label); }
+  if (b.dataset.place) { const p = JSON.parse(b.dataset.place); show('results', false); q.blur(); q.value = p.name; show('clear', true); mv.clearResults(); return chooseDest(p); }
+  if (b.dataset.act === 'all') openList(S.q);
+  if (b.dataset.act === 'retry') runSearch(S.q, 'live');
+});
+$('list').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.pick != null) pick(+b.dataset.pick, 'list');
+  if (b.dataset.act === 'close') { mv.clearResults(); sheet(null); S.mode = 'live'; }
+  if (b.dataset.act === 'wider') runSearch(S.q, 'list', S.idx + 1, S.center);
+  if (b.dataset.act === 'retry') runSearch(S.q, 'list', S.idx, S.center);
+  if (b.dataset.act === 'area') { const c = mv.map.getCenter(); show('areabtn', false); runSearch(S.q, 'list', 0, {ll: [c.lat, c.lng], source: me && hav([me.lat, me.lon], [c.lat, c.lng]) < 300 ? 'gps' : 'area'}); }
+});
+// moved the map away from the results? offer to search there
+mv.map.on('moveend', () => {
+  if (!S.movedFrom || $('list').classList.contains('hide') || drive) return show('areabtn', false);
+  const c = mv.map.getCenter(), w = mv.map.getBounds().getEast() - mv.map.getBounds().getWest();
+  show('areabtn', Math.abs(c.lng - S.movedFrom.lng) > w / 4 || Math.abs(c.lat - S.movedFrom.lat) > w / 5);
+});
+$('areabtn').addEventListener('click', () => { const c = mv.map.getCenter(); show('areabtn', false); runSearch(S.q, 'list', 0, {ll: [c.lat, c.lng], source: 'area'}); sheet('list'); });
+// location off: long-press (or right-click) the map to say where you are
+mv.map.on('contextmenu', e => {
+  if (me || drive) return;
+  manual = {lat: e.latlng.lat, lon: e.latlng.lng};
+  mv.setMe([manual.lat, manual.lon], 25);
+  toast('Searches will start from here. Turn on location for live navigation.', 4000);
 });
 
 /* ---------- preview: route estimate + destination intelligence ---------- */
-function startPoint() { return me ? {ll: [me.lat, me.lon], real: true} : {ll: [mv.map.getCenter().lat, mv.map.getCenter().lng], real: false}; }
+function startPoint() {
+  if (me) return {ll: [me.lat, me.lon], real: true};
+  if (manual) return {ll: [manual.lat, manual.lon], real: false, manual: true};
+  return {ll: [mv.map.getCenter().lat, mv.map.getCenter().lng], real: false};
+}
 function renderPreview(extra = {}) {
   const sp = routeOrigin || startPoint();
   const hist = destinationStats(store.byKind('real'), dest.lat, dest.lon);
   const demoHere = store.byKind('demo').filter(t => near(t, dest.lat, dest.lon)).length;
-  $('preview').innerHTML = ui.preview({dest, route, startReal: sp.real, hist, pattern: timePattern(hist), demoHere,
-    gpsNote: sp.real ? '' : (gpsDenied ? 'Location is off, so this route starts from the middle of the map. Turn on location to navigate for real.' : 'Waiting for your location, so this route starts from the middle of the map.'), ...extra});
+  const from = me ? hav([me.lat, me.lon], [dest.lat, dest.lon]) : null;
+  $('preview').innerHTML = ui.preview({dest, route, startReal: sp.real, hist, pattern: timePattern(hist), demoHere, saved: places.isSaved(dest), fromM: from,
+    gpsNote: sp.real ? '' : sp.manual ? 'This route starts from the point you picked. Turn on location to navigate for real.' : (gpsDenied ? 'Location is off, so this route starts from the middle of the map. Long-press the map to pick your start, or turn on location to navigate.' : 'Waiting for your location, so this route starts from the middle of the map.'), ...extra});
   placeFabs();
 }
 async function chooseDest(d) {
   dest = d; route = null; routeOrigin = startPoint();
+  places.addRecent(d);
   mv.setDest(d); mv.drawRoute(null);
   renderPreview(); sheet('preview');
   try {
@@ -124,10 +239,12 @@ async function chooseDest(d) {
 function clearRoute() { route = null; dest = null; routeOrigin = null; mv.drawRoute(null); mv.setDest(null); sheet(null); }
 $('preview').addEventListener('click', e => {
   const a = e.target.closest('[data-act]')?.dataset.act;
-  if (a === 'close') { clearRoute(); q.value = ''; show('clear', false); }
+  if (a === 'close') { clearRoute(); mv.clearResults(); q.value = ''; show('clear', false); }
+  if (a === 'back') { const keep = S; clearRoute(); S = keep; listRender(); showMarkers(false); mv.highlight(S.sel); }
+  if (a === 'save') { const on = places.toggleSaved(dest); renderPreview(); toast(on ? 'Saved' : 'Removed from saved', 1500); }
   if (a === 'retry' && dest) chooseDest(dest);
-  if (a === 'start') startDrive(false);
-  if (a === 'demo') startDrive(true);
+  if (a === 'start') { mv.clearResults(); startDrive(false); }
+  if (a === 'demo') { mv.clearResults(); startDrive(true); }
 });
 
 /* ---------- driving ---------- */
@@ -271,4 +388,4 @@ $('okmodal').addEventListener('click', () => { show('modal', false); try { local
 store.load();
 startGps();
 // test hook
-window.roadlog = {get drive() { return drive; }, get route() { return route; }, store, chooseDest};
+window.roadlog = {get drive() { return drive; }, get route() { return route; }, get S() { return S; }, map: mv.map, store, chooseDest};

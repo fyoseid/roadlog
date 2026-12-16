@@ -20,7 +20,7 @@ export function arrowSvg(s) {
 }
 
 // ---- destination preview: current route estimate, then personal history ----
-export function preview({dest, route, startReal, gpsNote, hist, pattern, demoHere, error}) {
+export function preview({dest, route, startReal, gpsNote, hist, pattern, demoHere, error, saved, fromM}) {
   let top;
   if (error) top = `<p class="muted" style="margin-top:12px">${f.esc(error)}</p><div class="btns"><button class="ghost" data-act="retry">Try again</button></div>`;
   else if (!route) top = '<div class="big" style="margin-top:12px"><span class="t num" style="color:#a7b1af">…</span><span class="e">Finding the best route</span></div>';
@@ -46,7 +46,11 @@ export function preview({dest, route, startReal, gpsNote, hist, pattern, demoHer
   }
 
   const btns = route ? `<div class="btns">${startReal ? '<button class="primary" data-act="start"><svg width="20" height="20" viewBox="0 0 24 24" fill="#fff"><path d="M12 2 4.5 20.3l.7.7L12 18l6.8 3 .7-.7z"/></svg>Start</button>' : ''}<button class="ghost" data-act="demo">Demo drive</button></div>${gpsNote ? `<p class="fine">${gpsNote}</p>` : ''}` : '';
-  return `<div class="grab"></div><div class="head"><div><h2>${f.esc(dest.name)}</h2><p class="sub">${f.esc(dest.sub)}</p></div>${closeBtn}</div>${top}${btns}${mem}`;
+  const meta = [dest.category, fromM != null ? f.dist(fromM) + ' away' : ''].filter(Boolean).join(' · ');
+  const back = dest.fromList ? '<button class="iconbtn" data-act="back" aria-label="Back to results"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' : '';
+  return `<div class="grab"></div><div class="head">${back}<div style="flex:1"><h2>${f.esc(dest.name)}</h2>${meta ? `<p class="sub">${f.esc(meta)}</p>` : ''}<p class="sub">${f.esc(dest.sub)}</p>
+      ${dest.status ? `<p class="sub"><em class="${dest.status.open ? 'op' : 'cl'}" style="font-style:normal;font-weight:600">${f.esc(dest.status.text)}</em></p>` : ''}</div>
+    <button class="iconbtn" data-act="save" aria-label="${saved ? 'Remove from saved' : 'Save this place'}" aria-pressed="${saved}">${starIcon(saved)}</button>${closeBtn}</div>${top}${btns}${mem}`;
 }
 
 // ---- driving display ----
@@ -135,4 +139,71 @@ export function trips(kind, lt, counts) {
         </details></div>`;
     }).join('')}
     <p class="fine">Saved only in this browser on this phone. Top speed is what GPS measured, shown as a record, not a goal.</p>`;
+}
+
+// ---- search ----
+const CAT_ICON = {
+  fuel: '<path d="M5 20V5a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v15M4 20h11M7 8h5M14 9h2a1 1 0 0 1 1 1v6a1.5 1.5 0 0 0 3 0V9l-2-3"/>',
+  coffee: '<path d="M5 9h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5zM16 10h1.5a2.5 2.5 0 0 1 0 5H16M8 3v3M11 3v3"/>',
+  restaurant: '<path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M16 21V3c-2 1-3 4-3 8h3"/>',
+  fastfood: '<path d="M4 11h16M5 11a7 7 0 0 1 14 0M5 15h14M6 15v2a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-2"/>',
+  grocery: '<path d="M3 4h2l2 11h11l2-8H6M9 20h.01M17 20h.01"/>',
+  parking: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M10 16V8h3a2.5 2.5 0 0 1 0 5h-3"/>',
+  hotel: '<path d="M3 18V7M3 14h18v4M21 14v-2a3 3 0 0 0-3-3h-7v5M7 11.5h.01"/>',
+  pharmacy: '<path d="M12 6v12M6 12h12"/><rect x="3" y="3" width="18" height="18" rx="4"/>',
+  ev: '<path d="M13 3 5 13h6l-1 8 8-10h-6z"/>',
+  carwash: '<path d="M5 15l1.5-4h11l1.5 4v4H5zM7 19v1M17 19v1M8 4c0 1-1 1.5-1 2.5a1 1 0 0 0 2 0C9 5.5 8 5 8 4zM15 4c0 1-1 1.5-1 2.5a1 1 0 0 0 2 0C16 5.5 15 5 15 4z"/>',
+  bank: '<path d="M3 10h18L12 4zM5 10v8M9 10v8M15 10v8M19 10v8M3 20h18"/>',
+  atm: '<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/>',
+  hospital: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 7v10M7 12h10"/>',
+  mall: '<path d="M5 8h14l-1 12H6zM9 8a3 3 0 0 1 6 0"/>',
+  convenience: '<path d="M4 9l1-5h14l1 5M4 9h16v11H4zM10 20v-5h4v5"/>',
+  hardware: '<path d="M14 6l4 4-9 9-4-4zM14 6l2-2 4 4-2 2"/>',
+  bar: '<path d="M5 4h14l-7 8zM12 12v8M8 20h8"/>',
+  rest: '<path d="M4 20V10l8-6 8 6v10M9 20v-6h6v6"/>',
+};
+const icon = (id, color = '#13665f') => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="${color}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${CAT_ICON[id] || '<path d="M12 21s7-7.5 7-12a7 7 0 0 0-14 0c0 4.5 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/>'}</svg>`;
+const clockIcon = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#5d6967" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>';
+const starIcon = on => `<svg viewBox="0 0 24 24" width="18" height="18" fill="${on ? '#e0a100' : 'none'}" stroke="${on ? '#e0a100' : '#5d6967'}" stroke-width="1.9" stroke-linejoin="round"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></svg>`;
+const catIdFor = label => { const l = (label || '').toLowerCase(); return [['gas', 'fuel'], ['coffee', 'coffee'], ['fast food', 'fastfood'], ['restaurant', 'restaurant'], ['grocery', 'grocery'], ['parking', 'parking'], ['hotel', 'hotel'], ['motel', 'hotel'], ['pharmacy', 'pharmacy'], ['ev ', 'ev'], ['car wash', 'carwash'], ['bank', 'bank'], ['atm', 'atm'], ['hospital', 'hospital'], ['shopping', 'mall'], ['department', 'mall'], ['convenience', 'convenience'], ['hardware', 'hardware'], ['home improvement', 'hardware'], ['bar', 'bar'], ['pub', 'bar'], ['rest area', 'rest']].find(([k]) => l.startsWith(k) || l.includes(k + ' '))?.[1]; };
+
+function resultRow(r, i, visits) {
+  const v = visits(r);
+  const meta = r.category || '';
+  return `<button class="res" data-pick="${i}">
+    <span class="ic">${icon(catIdFor(r.category))}</span>
+    <span class="tx"><b>${f.esc(r.name)}</b><small>${f.esc(meta)}</small>${r.address ? `<small>${f.esc(r.address)}</small>` : ''}
+      ${r.status || v ? `<small class="st">${r.status ? `<em class="${r.status.open ? 'op' : 'cl'}">${f.esc(r.status.text)}</em>` : ''}${v ? `<em class="hv">${v} past trip${v > 1 ? 's' : ''}</em>` : ''}</small>` : ''}</span>
+    <span class="dm num">${r.distM != null ? f.dist(r.distM) : ''}</span></button>`;
+}
+
+export function searchHome({cats, saved, recent, gpsOff, manual, tripsAt}) {
+  const place = p => `<button class="res" data-place="${f.esc(JSON.stringify({name: p.name, sub: p.sub || '', lat: p.lat, lon: p.lon, category: p.category || ''}))}"><span class="ic">${p.star ? starIcon(true) : clockIcon}</span><span class="tx"><b>${f.esc(p.name)}</b>${p.sub ? `<small>${f.esc(p.sub)}</small>` : ''}${tripsAt(p) ? `<small class="st"><em class="hv">${tripsAt(p)} past trip${tripsAt(p) > 1 ? 's' : ''}</em></small>` : ''}</span></button>`;
+  return `<div class="chips">${cats.slice(0, 12).map(c => `<button class="chipbtn" data-cat="${c.id}">${icon(c.id)}${f.esc(c.chip)}</button>`).join('')}</div>
+    ${gpsOff ? `<div class="note">${manual ? 'Searching from the point you picked.' : 'Location is off, so searches use the map center. Long-press the map to set where you are.'}</div>` : ''}
+    ${saved.length ? `<div class="note">Saved</div>${saved.map(p => place({...p, star: true})).join('')}` : ''}
+    ${recent.length ? `<div class="note">Recent</div>${recent.map(place).join('')}` : ''}
+    ${!saved.length && !recent.length ? '<div class="note">Search for a business, a type of place like "gas", or an address.</div>' : ''}`;
+}
+
+export function searchLive({q, cats, items, loading, error, more, source, visits}) {
+  return `${cats.map(c => `<button class="res" data-cat="${c.id}"><span class="ic">${icon(c.id)}</span><span class="tx"><b>${f.esc(c.label)}</b><small>Nearby, closest first</small></span></button>`).join('')}
+    ${items.map((r, i) => resultRow(r, i, visits)).join('')}
+    ${loading ? `<div class="note load"><span class="spin"></span>${items.length ? 'Finding more nearby…' : 'Searching…'}</div>` : ''}
+    ${!loading && error && !items.length ? '<div class="note">Search isn\'t reachable right now. <button class="link" data-act="retry">Try again</button></div>' : ''}
+    ${!loading && !error && !items.length && !cats.length ? `<div class="note">No places found for "${f.esc(q)}". Try a different spelling, or add a city.</div>` : ''}
+    ${more && !loading ? `<button class="res all" data-act="all"><span class="ic">${icon('', '#13665f')}</span><span class="tx"><b>Show all on the map</b><small>${f.esc(source)}</small></span></button>` : ''}`;
+}
+
+export function searchList({q, intent, items, loading, error, poiError, source, radiusKm, wider, visits, sel}) {
+  const title = intent?.kind === 'category' ? intent.cat.label : `"${f.esc(q)}"`;
+  const mi = km => (km * 0.621371 < 10 ? (km * 0.621371).toFixed(1) : Math.round(km * 0.621371)) + ' mi';
+  return `<div class="grab"></div><div class="head"><div><h2>${title}</h2><p class="sub">${f.esc(source)}${intent?.kind !== 'address' && !loading && !poiError && items.length ? ` · within ${mi(radiusKm)}` : ''}</p></div>${closeBtn}</div>
+    <div class="reslist">${items.map((r, i) => resultRow(r, i, visits).replace('class="res"', `class="res${i === sel ? ' sel' : ''}"`)).join('')}</div>
+    ${loading ? '<div class="note load"><span class="spin"></span>Searching nearby…</div>' : ''}
+    ${!loading && error && !items.length ? `<p class="muted">${intent?.kind === 'category' ? 'The nearby-places service isn\'t answering right now.' : 'Search isn\'t reachable right now.'}</p><div class="btns"><button class="ghost small" data-act="retry">Try again</button></div>` : ''}
+    ${!loading && !error && !items.length ? `<p class="muted" style="margin-top:10px">Nothing found ${intent?.kind === 'category' ? 'nearby' : 'for this search'}.</p>` : ''}
+    ${!loading && poiError ? '<p class="fine">The nearby-business service didn\'t answer, so these come from address search only.</p>' : ''}
+    ${!loading && wider && !poiError && !error ? `<div class="btns"><button class="ghost small" data-act="wider">Search wider (${mi(wider)})</button></div>` : ''}
+    ${!loading && items.length ? '<p class="fine">Places, hours and addresses come from OpenStreetMap and can be incomplete. Hours show only when they could be read reliably. No ratings: there is no free, reliable source for them.</p>' : ''}`;
 }

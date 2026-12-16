@@ -9,6 +9,7 @@
 <title>Roadlog</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.css">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -28,7 +29,9 @@
   <button class="fab" id="locbtn" aria-label="Show my location" title="My location"><svg viewBox="0 0 24 24" fill="none" stroke="#1f7cf2" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
 </div>
 
+<section id="list" class="sheet hide" aria-live="polite"></section>
 <section id="preview" class="sheet hide" aria-live="polite"></section>
+<button id="areabtn" class="hide">Search this area</button>
 <section id="trips" class="sheet hide"></section>
 <section id="report" class="sheet hide"></section>
 
@@ -58,6 +61,8 @@
 <div id="toast" class="hide" role="status"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js"></script>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

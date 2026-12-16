@@ -1,17 +1,31 @@
 // Everything Leaflet: the main map, markers, the route line and the small report map.
 import {SERVICES} from './config.js';
+import {roadlogStyle} from './mapstyle.js';
 
 const ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · <a href="https://project-osrm.org">OSRM</a> · <a href="https://photon.komoot.io">Photon</a>';
+const VECTOR_ATTR = '<a href="https://openfreemap.org">OpenFreeMap</a> · <a href="https://www.openmaptiles.org/">OpenMapTiles</a> · ' + ATTR;
+const hasWebGL = () => { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; } };
 const carSvg = '<svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#0b3d3a" stroke="#fff" stroke-width="3"/><path d="M17 7l7 17-7-4-7 4z" fill="#fff"/></svg>';
 
 export function createMapView(el) {
   const map = L.map(el, {zoomControl: false}).setView([39.5, -98.35], 4);
-  L.tileLayer(SERVICES.tiles, {maxZoom: 19, attribution: ATTR}).addTo(map);
+  // base map: Roadlog's vector style when the phone supports it, else the classic OSM tiles (toned down in CSS)
+  const raster = () => { el.classList.add('raster'); L.tileLayer(SERVICES.tiles, {maxZoom: 19, attribution: ATTR}).addTo(map); };
+  let base = 'raster';
+  if (window.L?.maplibreGL && window.maplibregl && hasWebGL()) {
+    base = 'vector';
+    roadlogStyle().then(style => {
+      const gl = L.maplibreGL({style, attribution: VECTOR_ATTR, interactive: false}).addTo(map);
+      gl.getMaplibreMap().on('error', e => console.warn('map style', e?.error?.message || e));
+    }).catch(() => { base = 'raster'; raster(); });
+  } else raster();
+  let resultsLayer = null, resultMarkers = [];
   let me = null, acc = null, dest = null, routeCase = null, routeLine = null, doneLine = null, heading = 0, navMode = false;
 
   const dotIcon = L.divIcon({className: '', html: '<div class="dot"></div>', iconSize: [20, 20], iconAnchor: [10, 10]});
   const carIcon = () => L.divIcon({className: '', html: `<div class="car" style="transform:rotate(${heading}deg)">${carSvg}</div>`, iconSize: [34, 34], iconAnchor: [17, 17]});
   const pinIcon = L.divIcon({className: '', html: '<div class="pinm"></div>', iconSize: [28, 28], iconAnchor: [14, 28]});
+  const resIcon = (i, on) => L.divIcon({className: '', html: `<div class="resm${on ? ' on' : ''}">${i + 1}</div>`, iconSize: on ? [34, 34] : [26, 26], iconAnchor: on ? [17, 17] : [13, 13]});
 
   return {
     map,
@@ -39,6 +53,25 @@ export function createMapView(el) {
       const left = [p].concat(route.coords.slice(i + 1));
       routeCase.setLatLngs(left); routeLine.setLatLngs(left);
       if (!doneLine) doneLine = L.polyline(done, {color: '#8e9a98', weight: 6, opacity: .8}).addTo(map); else doneLine.setLatLngs(done);
+    },
+    get base() { return base; },
+    // search results as numbered pins; onPick(i) when one is tapped
+    showResults(items, onPick) {
+      if (resultsLayer) map.removeLayer(resultsLayer);
+      resultMarkers = [];
+      if (!items?.length) { resultsLayer = null; return; }
+      resultsLayer = L.layerGroup().addTo(map);
+      items.forEach((r, i) => {
+        const m = L.marker([r.lat, r.lon], {icon: resIcon(i, false), keyboard: false, title: r.name, riseOnHover: true}).addTo(resultsLayer);
+        m.on('click', () => onPick(i));
+        resultMarkers.push(m);
+      });
+    },
+    highlight(i) { resultMarkers.forEach((m, k) => { m.setIcon(resIcon(k, k === i)); m.setZIndexOffset(k === i ? 900 : 0); }); },
+    clearResults() { if (resultsLayer) map.removeLayer(resultsLayer); resultsLayer = null; resultMarkers = []; },
+    fitResults(items, topPad, bottomPad) {
+      if (!items?.length) return;
+      map.fitBounds(L.latLngBounds(items.map(r => [r.lat, r.lon])), {paddingTopLeft: [30, topPad], paddingBottomRight: [30, bottomPad], maxZoom: 16});
     },
     fit(bottomPad) { if (routeCase) map.fitBounds(routeCase.getBounds(), {paddingTopLeft: [30, 90], paddingBottomRight: [30, bottomPad + 30]}); },
   };

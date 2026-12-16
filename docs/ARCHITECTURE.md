@@ -13,7 +13,11 @@ Plain ES modules, no build step, served as-is by GitHub Pages. Leaflet is the on
 | `js/trip.js` | **Trip lifecycle**: start, feed fixes, live numbers, finished trip record | no |
 | `js/store.js` | **Persistence**: localStorage today, v1 to v2 migration | no |
 | `js/stats.js` | **Destination intelligence** and the lifetime dashboard | no |
-| `js/routing.js` | OSRM routes, Photon search (Nominatim fallback), turn instructions | no |
+| `js/routing.js` | OSRM routes and turn instructions | no |
+| `js/search.js` | Nearby-first search: intent (category, business, address), providers, distance ranking | no |
+| `js/hours.js` | Reads OpenStreetMap opening hours (common forms only; unknown forms give no status) | no |
+| `js/places.js` | Saved and recent destinations | no |
+| `js/mapstyle.js` | Roadlog's map colors on top of the free OpenFreeMap Positron vector style | no |
 | `js/sim.js` | Demo drive: pretend car with acceleration and braking, on its own clock | no |
 | `js/voice.js` | Spoken directions | speech only |
 | `js/mapview.js` | Leaflet map, markers, route line, report mini-map | yes |
@@ -64,6 +68,16 @@ One shape everywhere: the driving display and the saved trip both read the same 
 - **Supabase/Postgres**: one `trips` table with the fields above (`path` as `jsonb` or PostGIS `geography(LineString)`), `user_id uuid references auth.users`, row-level security `user_id = auth.uid()`. `store.js` is the only file that changes: swap localStorage for a local queue that syncs.
 - **Android**: same record and thresholds, `FusedLocationProviderClient`.
 
+## Search (search.js)
+
+1. **Intent.** Typed words are matched against a list of categories ("gas", "coffee shops", "parking"...). A match is a category search. Text starting with a number, containing a ZIP or a comma is an address search. Anything else is a business/name search.
+2. **Category search**: Overpass (OpenStreetMap places with that tag) around the search center, starting at 3 km and widening (8, 20, 50 km) until there are at least 6 places. If Overpass is down, OpenStreetMap's Nominatim search is used for the same category inside the same box (paced to 1 request per second).
+3. **Business/name search**: Photon (biased to the center, plus a 40 km box) and Overpass name/brand matches around the center (10, 30, 80 km), merged and de-duplicated.
+4. **Ranking**: every result's distance is computed from the search center. An exact city/ZIP match goes first, then matching businesses nearest first, then matching streets/addresses nearest first, then the rest.
+5. **Search center**: GPS position; if location is off, a point the user long-presses on the map, else the map center (the UI says which). "Search this area" re-runs the search where the map was moved.
+6. Type-ahead is debounced (350 ms for Photon, a further 500 ms before Overpass), and every new keystroke cancels the previous requests.
+7. Hours come from OpenStreetMap `opening_hours` and are shown only when parsed confidently. Ratings are not shown: no free, reliable source exists.
+
 ## Map services: what's in use and production options
 
 The app uses free public services with no keys. They are fine for a personal prototype but **not for a commercial app**:
@@ -73,7 +87,9 @@ The app uses free public services with no keys. They are fine for a personal pro
 | OSRM demo server (router.project-osrm.org) | Routes | Volunteer-run, no SLA, light use only; car profile only; no live traffic |
 | Photon (photon.komoot.io) | Search | Public instance, fair use only |
 | Nominatim | Backup search | About 1 request per second, no type-ahead |
-| tile.openstreetmap.org | Map tiles | OSM tile policy forbids heavy or commercial app use |
+| OpenFreeMap (tiles.openfreemap.org) | Vector map (MapLibre GL via the Leaflet plugin) | Free, no key, no SLA; operator may change or stop it |
+| Overpass (overpass-api.de, overpass.private.coffee) | Nearby businesses and categories | Public servers; overpass-api.de discourages app use; private.coffee asks for notice before large projects |
+| tile.openstreetmap.org | Fallback map tiles when WebGL is unavailable | OSM tile policy forbids heavy or commercial app use |
 
 Recommendation for production:
 1. **Native iOS app**: use Apple MapKit (`MKDirections`): routes, ETA with traffic, and steps, at no per-request cost to iOS apps. Add Mapbox Navigation SDK only if you need richer turn-by-turn than MapKit gives.

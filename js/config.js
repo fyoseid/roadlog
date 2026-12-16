@@ -5,6 +5,8 @@ export const SERVICES = {
   router: 'https://router.project-osrm.org/route/v1/driving/', // public demo server: no SLA, light use only
   geocoder: 'https://photon.komoot.io/api/',                  // public Photon: fair use only
   geocoderFallback: 'https://nominatim.openstreetmap.org/search', // used only if Photon fails, on Enter
+  overpass: ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'], // nearby businesses and categories
+  mapStyle: 'https://tiles.openfreemap.org/styles/positron', // free vector map, no key; recoloured in mapstyle.js
   timeoutMs: 10000,
 };
 
