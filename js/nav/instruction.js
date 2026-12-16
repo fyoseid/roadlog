@@ -33,14 +33,14 @@ export function buildInstructionModel(navState, guidanceResult = null) {
   const routeState = ['on_route', 'uncertain', 'off_route'].includes(state.routeState)
     ? state.routeState : 'unknown';
   const arrived = state.arrived === true;
-  const reliable = gps === 'ok' && (routeState === 'on_route' || routeState === 'unknown');
+  const reliable = gps === 'ok' && routeState === 'on_route';
 
   let availability = 'ready';
   if (arrived) availability = 'arrived';
   else if (gps === 'lost') availability = 'gps_lost';
   else if (gps === 'weak' || gps === 'unknown') availability = 'gps_weak';
   else if (routeState === 'off_route') availability = 'off_route';
-  else if (routeState === 'uncertain') availability = 'checking_route';
+  else if (routeState === 'uncertain' || routeState === 'unknown') availability = 'checking_route';
   else if (!step || toManeuverM == null) availability = 'unavailable';
 
   const cue = guidanceResult?.cue || null;
