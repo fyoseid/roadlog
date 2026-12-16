@@ -5,11 +5,9 @@
 import {NAV} from './config.js';
 import {hav, snap} from './geo.js';
 
-// proposed config keys gpsLostS / weakAccuracyM (config.js is shared, so they live here until agreed)
-export const GPS_LOST_S = 10, WEAK_ACC_M = 50;
 
 export function createLegacyNavigator(route, destination, cfg = {}) {
-  const c = {lostS: GPS_LOST_S, weakM: WEAK_ACC_M, offM: NAV.offRouteM, offFixes: NAV.offRouteFixes, arriveM: NAV.arriveRadiusM, ...cfg};
+  const c = {lostS: NAV.gpsLostS, weakM: NAV.weakAccuracyM, offM: NAV.offRouteM, offFixes: NAV.offRouteFixes, arriveM: NAV.arriveRadiusM, ...cfg};
   let r = route, off = 0, lastFixT = null, last = null;
   return {
     setRoute(nr) { r = nr; off = 0; },

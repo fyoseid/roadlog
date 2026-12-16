@@ -26,6 +26,9 @@ export const NAV = {
   offRouteM: 55,
   offRouteFixes: 3,
   rerouteCooldownMs: 12000,
+  gpsLostS: 10,            // no fix for this long: "GPS signal lost"
+  weakAccuracyM: 50,       // fixes less accurate than this never count toward off-route, and voice pauses
+  maxAlternatives: 3,      // route choices shown in the preview
 };
 
 export const STATS = {
