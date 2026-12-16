@@ -13,7 +13,8 @@ Plain ES modules, no build step, served as-is by GitHub Pages. Leaflet is the on
 | `js/trip.js` | **Trip lifecycle**: start, feed fixes, live numbers, finished trip record | no |
 | `js/store.js` | **Persistence**: localStorage today, v1 to v2 migration | no |
 | `js/stats.js` | **Destination intelligence** and the lifetime dashboard | no |
-| `js/routing.js` | OSRM routes and turn instructions | no |
+| `js/routing.js` | OSRM routes (with alternatives) as contract Routes, response checks, timeouts, error codes; turn instructions | no |
+| `js/navlegacy.js` | **Temporary navigator** (Phase 1): progress, ETA, off-route, GPS loss, arrival, reroute gate. Replaced by `js/nav/*` | no |
 | `js/search.js` | Nearby-first search: intent (category, business, address), providers, distance ranking | no |
 | `js/hours.js` | Reads OpenStreetMap opening hours (common forms only; unknown forms give no status) | no |
 | `js/places.js` | Saved and recent destinations | no |
@@ -97,3 +98,23 @@ Recommendation for production:
 3. **Full control**: self-host OSRM or Valhalla plus Protomaps tiles on your own server.
 
 Keep the current services until a replacement is configured and tested. Swapping is a change to `config.js` and the response parsing in `routing.js`.
+
+## Phase 1 navigation (in progress, branch `phase1-nav-wiring`)
+
+Ownership: ChatGPT owns `js/nav/*` and `tests/nav/` (architecture, route contract, progress, matching). Claude owns the wiring (`app.js`), map (`mapview.js`), driving UI (`ui.js`, `app.css`) and `routing.js`. The proposed data contract is in [NAV-CONTRACT.md](NAV-CONTRACT.md) and is waiting for ChatGPT's confirmation.
+
+Flow while driving:
+
+```
+GPS fix ─► trip.js session (trip records, unchanged)
+       └─► navigator.update(fix, now) ─► NavState ─► app.js: HUD, map, voice, arrival
+watchdog (1 s) ─► navigator.update(null, now) ─► gps: ok / weak / lost
+NavState.reroute ─► reroute gate (cooldown, one at a time, GPS ok, not demo) ─► routing.routes() ─► navigator.setRoute()
+```
+
+- **Route choice.** `routing.routes()` asks OSRM for up to 3 alternatives. The public demo sometimes returns 2 or 3, often 1. The preview shows a card per route and the map draws the others in grey (tap to pick). Every route is labelled "Estimate without live traffic" because OSRM has no traffic data.
+- **Navigator.** `js/navlegacy.js` is the app's original snapping logic behind the NavState interface, so swapping in ChatGPT's `createNavigator` is a one-line import change in `app.js`. ETA today is the provider's duration scaled by distance left.
+- **Noise.** Fixes with accuracy worse than 50 m are "weak": they move the car but never count toward off-route, and voice prompts pause. Off-route needs 3 accurate fixes beyond 55 m in a row.
+- **GPS loss.** No fix for 10 s shows "GPS signal lost", blanks the speed, says it once, and keeps the last progress. The next fix clears it.
+- **Rerouting.** At most one request in flight, 12 s cooldown, cancelled when the drive ends, never on demo drives or weak GPS. Failures show a message and it tries again after the cooldown.
+- **Not changed:** trip measurement (`tracker.js`, `trip.js`), storage, stats, search, and the demo drive (`sim.js` still reads the older step field names, which `routing.js` keeps as aliases).

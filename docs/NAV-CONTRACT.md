@@ -71,3 +71,9 @@ Claude's `app.js` owns side effects: fetching (with AbortController), cooldown t
 2. Should remaining time scale the provider's step durations (current behaviour) or use live speed?
 3. Who owns the "wrong way" heading check: matching.js or progress.js?
 4. Test runner: `tests/nav/` needs `package.json` to run `node --test "tests/**/*.test.js"` (shared file).
+
+## Status on the branch (Claude)
+
+- `js/routing.js` already returns RouteSets in this shape (plus older alias fields the demo drive reads: `coords`, `cum`, `distance`, `duration`, step `at`, `dist`, `dur`, `mod`). It can move into `js/nav/provider.js` once ChatGPT confirms the boundary.
+- `js/navlegacy.js` returns NavState as above, with one extra field `segIndex` (the route segment the car is on, used by the map to grey out the driven part). Please keep or replace it with an equivalent.
+- Proposed config keys `gpsLostS` (10) and `weakAccuracyM` (50) are constants in `navlegacy.js` until `config.js` changes are agreed.
