@@ -52,6 +52,7 @@ export function createNavigator(inputRoute, config = {}) {
   let alongM = 0, segIndex = 0, offCount = 0, wrongCount = 0;
   let lastFixAt = null, firstUpdateAt = null, lastProgressAt = null, lastMatch = null, lastFix = null, gps = 'weak';
   let rejectedJump = false;
+  const gpsAgeMs = cfg.gpsLostS * 1000;
 
   function stepIndexAt(distance) {
     const future = route.steps.findIndex((item, i) => i > 0 && (item.atM ?? item.at ?? 0) > distance + 8);
@@ -71,7 +72,7 @@ export function createNavigator(inputRoute, config = {}) {
     const toManeuverM = Math.max(0, atM - measuredProgress);
     const destination = route.geometry[route.geometry.length - 1];
     const destinationDistanceM = lastFix ? hav([lastFix.lat, lastFix.lon], destination) : Infinity;
-    const arrived = allowArrival && gps === 'ok' && remainingM <= cfg.arriveRadiusM && destinationDistanceM <= cfg.arriveRadiusM;
+    const arrived = allowArrival && gps === 'ok' && offCount === 0 && wrongCount === 0 && remainingM <= cfg.arriveRadiusM && destinationDistanceM <= cfg.arriveRadiusM;
     return {
       alongM: measuredProgress, remainingM, remainingS,
       etaMs: finite(nowMs) ? nowMs + remainingS * 1000 : null,
@@ -79,13 +80,12 @@ export function createNavigator(inputRoute, config = {}) {
       snapped: lastMatch?.snapped || null,
       offsetM: lastMatch?.distanceM ?? null,
       segIndex: lastMatch?.segmentIndex ?? segIndex,
-      routeState: offCount >= cfg.offRouteFixes ? 'off_route' : offCount > 0 || !lastMatch || rejectedJump ? 'uncertain' : 'on_route',
-      gps, arrived, reroute: arrived ? null : reroute,
+      routeState: offCount >= cfg.offRouteFixes || wrongCount >= cfg.wrongWayFixes ? 'off_route' : offCount > 0 || wrongCount > 0 || !lastMatch || rejectedJump ? 'uncertain' : 'on_route',
+      gps, arrived, fixAccepted: allowArrival, reroute: arrived ? null : reroute,
     };
   }
 
   function update(fix, nowMs = Date.now()) {
-    rejectedJump = false;
     if (!finite(nowMs)) nowMs = Date.now();
     if (firstUpdateAt == null) firstUpdateAt = nowMs;
     if (!fix) {
@@ -93,27 +93,26 @@ export function createNavigator(inputRoute, config = {}) {
         : nowMs - lastFixAt >= cfg.gpsLostS * 1000) gps = 'lost';
       return snapshot(nowMs);
     }
-    if (!validFix(fix)) {
+    const age = nowMs - fix.t;
+    if (!validFix(fix) || !finite(fix.acc) || fix.acc < 0 || !finite(fix.t) || age >= gpsAgeMs || age < -1000 || (lastFixAt != null && fix.t <= lastFixAt)) {
       // Never let malformed coordinates preserve an earlier "GPS ok" state.
       // Keep the last accepted position for display, but pause guidance until
       // a fresh, valid fix arrives. The watchdog can still progress to "lost".
-      gps = 'weak';
+      gps = nowMs - (lastFixAt ?? firstUpdateAt) >= gpsAgeMs ? 'lost' : 'weak';
+      offCount = wrongCount = 0;
       return snapshot(nowMs);
     }
-    if (finite(fix.t) && lastFixAt != null && fix.t < lastFixAt) {
-      // Out-of-order fixes are stale data, not evidence of a current position.
-      gps = 'weak';
-      return snapshot(nowMs);
-    }
+    rejectedJump = false;
     // Any fresh, valid fix keeps the GPS watchdog alive, even when its accuracy is weak.
     lastFixAt = finite(fix.t) ? fix.t : nowMs;
-    if (!finite(fix.acc) || fix.acc > cfg.weakAccuracyM) {
+    if (fix.acc > cfg.weakAccuracyM) {
       gps = 'weak';
+      offCount = wrongCount = 0;
       return snapshot(nowMs);
     }
 
     const heading = finite(fix.heading) ? fix.heading : finite(fix.course) ? fix.course : null;
-    const speed = finite(fix.speed) ? fix.speed : 0;
+    const speed = finite(fix.speed) && fix.speed >= 0 && fix.speed <= 67 ? fix.speed : 0;
     const match = matchPosition(route, [fix.lat, fix.lon], {
       previousSegmentIndex: segIndex, preferForward: lastMatch != null,
       ...(heading != null && speed >= 2 ? {heading} : {}),
@@ -126,8 +125,8 @@ export function createNavigator(inputRoute, config = {}) {
     const fixAt = finite(fix.t) ? fix.t : nowMs;
     if (lastProgressAt != null) {
       const elapsedS = Math.max(0, (fixAt - lastProgressAt) / 1000);
-      const reportedSpeed = finite(fix.speed) && fix.speed >= 0 ? fix.speed : 0;
-      const plausibleSpeed = Math.max(80, reportedSpeed * 2 + 20);
+      const reportedSpeed = speed;
+      const plausibleSpeed = Math.min(90, Math.max(80, reportedSpeed * 2 + 20));
       const maxAdvanceM = plausibleSpeed * Math.max(elapsedS, 0.25) + 30;
       if (match.distanceM <= cfg.offRouteM && match.alongM - alongM > maxAdvanceM) {
         rejectedJump = true;

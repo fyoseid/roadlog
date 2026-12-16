@@ -1,6 +1,8 @@
 // Roadlog: wires the modules together. Screens: search -> preview -> driving -> report; plus trips.
 import {NAV} from './config.js';
-import {hav} from './geo.js';
+import {hav, compass, pointAt} from './geo.js';
+import {createRoadInfo} from './roadinfo.js';
+import {installSheetGestures} from './sheets.js';
 import * as store from './store.js';
 import {destinationStats, timePattern, lifetime, near} from './stats.js';
 import * as routing from './routing.js';
@@ -21,21 +23,31 @@ const show = (id, on) => $(id).classList.toggle('hide', !on);
 const mv = createMapView('map');
 const hudEl = {banner: $('banner'), arrow: $('arrow'), bdist: $('bdist'), binstr: $('binstr'), bthen: $('bthen'), spd: $('spd'), nleft: $('nleft'), nsub: $('nsub'), hud2: $('hud2')};
 
-let me = null;          // latest real GPS position
+let me = null;
+const freshMe = () => me && Number.isFinite(me.t) && Date.now()-me.t>=-1000 && Date.now()-me.t< NAV.gpsLostS*1000 && me.acc>=0 && me.acc<=NAV.weakAccuracyM ? me : null;          // latest real GPS position
 let dest = null, route = null, routeOrigin = null, routeSet = null, routeSel = 0, routeReq = null;
 let drive = null;       // the trip in progress
+let addressReq = null, routeError = null;
 let follow = true, gpsDenied = false, firstFix = true, wakeLock = null, mini = null, histKind = 'real';
 
 let toastT;
 function toast(msg, ms = 3500) { const t = $('toast'); t.textContent = msg; t.classList.remove('hide'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hide'), ms); }
-function sheet(id) { for (const s of ['preview', 'trips', 'report', 'list']) show(s, s === id); if (id !== 'list') show('areabtn', false); placeFabs(); }
+let sheetOpen = null;
+function sheet(id) { if(id!==sheetOpen) { if(id) $(id).classList.remove('expanded','collapsed'); sheetOpen=id; } for (const s of ['preview', 'trips', 'report', 'list']) show(s, s === id); if (id !== 'list') show('areabtn', false); placeFabs(); }
 function placeFabs() {
   const open = ['preview', 'trips', 'report', 'list'].find(s => !$(s).classList.contains('hide'));
   const h = open ? $(open).offsetHeight : 0;
   show('fabs', !drive && h < innerHeight * 0.6); // a tall sheet covers the buttons, so hide them
   $('fabs').style.bottom = open ? (h + 14) + 'px' : '';
+  if(drive) {
+    const navH=$('navbar').offsetHeight;
+    document.documentElement.style.setProperty('--nav-h',navH+'px');
+    const bannerH=$('banner').offsetHeight;
+    $('compass').style.top='calc(var(--sat) + '+(bannerH+24)+'px)';
+  } else $('compass').style.top='calc(var(--sat) + 84px)';
 }
 window.addEventListener('resize', placeFabs);
+installSheetGestures(['preview','trips','report','list'].map($),placeFabs);
 
 /* ---------- GPS ---------- */
 function startGps() {
@@ -43,10 +55,15 @@ function startGps() {
   navigator.geolocation.watchPosition(pos => {
     const c = pos.coords;
     const fix = {lat: c.latitude, lon: c.longitude, acc: c.accuracy, speed: c.speed, heading: c.heading, t: pos.timestamp || Date.now()};
-    me = fix; manual = null;
+    const valid=Number.isFinite(fix.lat)&&Number.isFinite(fix.lon)&&Math.abs(fix.lat)<=90&&Math.abs(fix.lon)<=180&&Number.isFinite(fix.t);
+    if(valid && (!me || fix.t>me.t)) { me=fix; manual=null; }
+    if(!valid && !drive)return;
     if (drive && !drive.demo) return onDriveFix(fix);
     if (drive) return; // demo owns the car icon
+    if(!freshMe() || fix!==me)return;
     mv.setMe([fix.lat, fix.lon], fix.acc);
+    updateCompass(fix);
+    if(dest && route && !routeOrigin?.real && sheetOpen==='preview' && !routeOrigin.gpsNotice){routeOrigin.gpsNotice=true;renderPreview();}
     if (firstFix && !dest) { mv.map.setView([fix.lat, fix.lon], 15); firstFix = false; }
   }, err => { if (err.code === 1) { gpsDenied = true; toast('Location is off. You can still plan routes and try a demo drive.', 5000); } },
   {enableHighAccuracy: true, maximumAge: 1000, timeout: 20000});
@@ -56,11 +73,12 @@ function startGps() {
 let manual = null;          // a start point picked on the map when location is off
 let S = {q: '', items: [], mode: 'live', idx: 0, ctl: null, center: null};
 let liveT, poiT;
+function cancelSearch(){clearTimeout(liveT);clearTimeout(poiT);S.ctl?.abort();}
 const q = $('q');
 const addrCache = new Map();
 
 function searchCenter() {
-  if (me) return {ll: [me.lat, me.lon], source: 'gps'};
+  if (freshMe()) return {ll: [me.lat, me.lon], source: 'gps'};
   if (manual) return {ll: [manual.lat, manual.lon], source: 'manual'};
   const c = mv.map.getCenter(); return {ll: [c.lat, c.lng], source: 'map'};
 }
@@ -77,10 +95,10 @@ q.addEventListener('input', () => {
 });
 q.addEventListener('keydown', e => {
   if (e.key === 'Enter') { const v = q.value.trim(); if (v) { clearTimeout(liveT); clearTimeout(poiT); openList(v); } }
-  if (e.key === 'Escape') { show('results', false); q.blur(); }
+  if (e.key === 'Escape') { cancelSearch(); show('results', false); q.blur(); }
 });
 $('clear').addEventListener('click', () => {
-  q.value = ''; show('clear', false); S.ctl?.abort(); S = {q: '', items: [], mode: 'live', idx: 0};
+  q.value = ''; show('clear', false); cancelSearch(); S = {q: '', items: [], mode: 'live', idx: 0};
   mv.clearResults(); if (!drive) clearRoute(); q.focus(); home();
 });
 
@@ -88,12 +106,13 @@ function home(filter = '') {
   const past = (lifetime(store.byKind('real'))?.groups || []).map(g => { const t = g.trips.reduce((a, b) => b.arrivedAt > a.arrivedAt ? b : a); return {...g.dest, at: t.arrivedAt, trips: g.trips.length}; });
   const rec = [...places.recent(), ...past].sort((a, b) => b.at - a.at).filter((p, i, a) => a.findIndex(x => hav([x.lat, x.lon], [p.lat, p.lon]) < 150) === i);
   const match = p => !filter || p.name.toLowerCase().includes(filter.toLowerCase());
-  $('results').innerHTML = ui.searchHome({cats: search.CATEGORIES, saved: places.saved().filter(match).slice(0, 5), recent: rec.filter(match).slice(0, 6), gpsOff: !me, manual: !!manual, center: searchCenter().ll, tripsAt: p => destinationStats(store.byKind('real'), p.lat, p.lon)?.visits || 0});
+  $('results').innerHTML = ui.searchHome({cats: search.CATEGORIES, saved: places.saved().filter(match), recent: rec.filter(match).slice(0, 6), gpsOff: !freshMe(), manual: !!manual, center: searchCenter().ll, tripsAt: p => destinationStats(store.byKind('real'), p.lat, p.lon)?.visits || 0});
   show('results', true);
 }
 function liveRender() {
   const cats = search.suggestCategories(S.q);
-  $('results').innerHTML = ui.searchLive({q: S.q, cats, items: S.items.slice(0, 8), loading: S.loading, error: S.error, more: S.items.length > 0, source: sourceText(S.center?.source || searchCenter().source), visits: visitsFor});
+  const saved=places.saved().filter(p=>search.norm(p.name).includes(search.norm(S.q))).slice(0,8);
+  $('results').innerHTML = ui.searchLive({q: S.q, cats, saved, items: S.items.slice(0, 8), loading: S.loading, error: S.error, more: S.items.length > 0, source: sourceText(S.center?.source || searchCenter().source), visits: visitsFor});
   show('results', true);
 }
 const visitsFor = r => destinationStats(store.byKind('real'), r.lat, r.lon)?.visits || 0;
@@ -105,23 +124,27 @@ async function runSearch(v, mode, idx = 0, centerOverride) {
   const intent = search.intentOf(v);
   S = {q: v, intent, items: [], mode, idx, ctl, center, loading: true, error: ''};
   const radii = search.radiiFor(intent.kind);
-  const draw = () => { if (S.ctl !== ctl) return; S.items = S.items.map(r => search.withStatus(r)); mode === 'list' ? listRender() : liveRender(); };
+  const draw = () => { if (ctl.signal.aborted || S.ctl !== ctl) return; S.items = S.items.map(r => search.withStatus(r)); mode === 'list' ? listRender() : liveRender(); };
   draw();
   try {
     if (intent.kind === 'category') {
       let items = [];
       // start close, widen until there are enough places
-      for (; idx < radii.length; idx++) { items = await search.searchCategory(intent.cat, center.ll, radii[idx], ctl.signal); if (items.length >= 6) break; }
+      for (; idx < radii.length; idx++) { items = await search.searchCategory(intent.cat, center.ll, radii[idx], ctl.signal, mode==='list'); if(ctl.signal.aborted||S.ctl!==ctl)return; if (items.length >= 6) break; }
       S.idx = Math.min(idx, radii.length - 1); S.items = items.slice(0, 60);
     } else {
       const [near, wide] = await Promise.allSettled([
         search.searchPhoton(v, center.ll, {bboxKm: 40, signal: ctl.signal}),
         search.searchPhoton(v, center.ll, {signal: ctl.signal}),
       ]);
-      if (ctl.signal.aborted) return;
-      const photon = [...(near.value || []), ...(wide.value || [])];
+      if (ctl.signal.aborted || S.ctl!==ctl) return;
+      let photon = [...(near.value || []), ...(wide.value || [])];
+      if(intent.kind==='address' && mode==='list' && (!photon.length || !photon.some(r=>r.hasStreet))) {
+        try { photon=[...photon,...await search.searchAddressFallback(v,center.ll,ctl.signal)]; } catch {}
+      }
+      if(ctl.signal.aborted||S.ctl!==ctl)return;
       S.items = search.rank(photon, intent.text, intent.kind);
-      if (near.status === 'rejected' && wide.status === 'rejected') S.error = 'search';
+      if (!photon.length && near.status === 'rejected' && wide.status === 'rejected') S.error = 'search';
       if (intent.kind === 'text') {
         // business names: look for real branches around the center, widening if needed
         S.loading = true; draw();
@@ -129,7 +152,7 @@ async function runSearch(v, mode, idx = 0, centerOverride) {
         if (ctl.signal.aborted) return;
         let pois = [];
         try {
-          for (; idx < radii.length; idx++) { pois = await search.searchNamesNearby(intent.text, center.ll, radii[idx], ctl.signal); if (pois.length >= 3) break; }
+          for (; idx < radii.length; idx++) { pois = await search.searchNamesNearby(intent.text, center.ll, radii[idx], ctl.signal); if(ctl.signal.aborted||S.ctl!==ctl)return; if (pois.length >= 3) break; }
           S.idx = Math.min(idx, radii.length - 1);
           if (pois.length) S.error = '';
         } catch (e) { if (ctl.signal.aborted) return; S.poiError = true; }
@@ -140,7 +163,7 @@ async function runSearch(v, mode, idx = 0, centerOverride) {
     if (ctl.signal.aborted) return;
     S.error = 'search';
   }
-  if (S.ctl !== ctl) return;
+  if (ctl.signal.aborted || S.ctl !== ctl) return;
   S.loading = false;
   draw();
   if (mode === 'list') showMarkers(true);
@@ -149,16 +172,16 @@ async function runSearch(v, mode, idx = 0, centerOverride) {
 // some businesses have no address in OpenStreetMap: look one up for the first few
 async function fillAddresses(ctl) {
   for (const r of S.items.slice(0, 8)) {
-    if (r.address || ctl.signal.aborted) continue;
+    if (r.hasStreet || ctl.signal.aborted || S.ctl!==ctl) continue;
     if (addrCache.has(r.id)) { r.address = addrCache.get(r.id); continue; }
-    try { r.address = await search.reverse(r, ctl.signal); addrCache.set(r.id, r.address); } catch (e) { addrCache.set(r.id, ''); }
+    try { const address = await search.reverse(r, ctl.signal); if(address&&!ctl.signal.aborted){r.address=address;r.hasStreet=true;addrCache.set(r.id,address);} } catch {}
   }
   if (!ctl.signal.aborted && S.ctl === ctl) (S.mode === 'list' ? listRender() : liveRender());
 }
 
 function openList(v) {
   show('results', false); q.blur();
-  if (S.q === v && S.items.length && !S.loading) { S.mode = 'list'; listRender(); showMarkers(true); }
+  if (S.q === v && S.items.length && !S.loading && (S.intent?.kind!=='address' || S.items.some(r=>r.hasStreet))) { S.mode = 'list'; listRender(); showMarkers(true); }
   else runSearch(v, 'list');
   sheet('list');
 }
@@ -175,22 +198,24 @@ function showMarkers(fit) {
 }
 function pick(i, from) {
   const r = S.items[i]; if (!r) return;
+  cancelSearch();
   S.sel = i; mv.highlight(i);
   show('results', false); q.blur(); q.value = r.name; show('clear', true);
-  chooseDest({name: r.name, sub: r.address, lat: r.lat, lon: r.lon, category: r.category, status: r.status, distM: r.distM, fromList: S.mode === 'list' || from === 'map'});
+  chooseDest({id:r.id, name: r.name, sub: r.address, hasStreet:r.hasStreet, lat: r.lat, lon: r.lon, category: r.category, status: r.status, distM: r.distM, fromList: S.mode === 'list' || from === 'map'});
 }
 $('results').addEventListener('click', e => {
   const b = e.target.closest('[data-pick],[data-cat],[data-place],[data-act]'); if (!b) return;
   if (b.dataset.pick != null) return pick(+b.dataset.pick, 'live');
   if (b.dataset.cat) { const c = search.CATEGORIES.find(c => c.id === b.dataset.cat); q.value = c.label; show('clear', true); return openList(c.label); }
   if (b.dataset.place) { const p = JSON.parse(b.dataset.place); show('results', false); q.blur(); q.value = p.name; show('clear', true); mv.clearResults(); return chooseDest(p); }
+  if (b.dataset.act === 'savehere') openSaveHere();
   if (b.dataset.act === 'all') openList(S.q);
   if (b.dataset.act === 'retry') runSearch(S.q, 'live');
 });
 $('list').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.pick != null) pick(+b.dataset.pick, 'list');
-  if (b.dataset.act === 'close') { mv.clearResults(); sheet(null); S.mode = 'live'; }
+  if (b.dataset.act === 'close') { cancelSearch(); mv.clearResults(); sheet(null); S.mode = 'live'; }
   if (b.dataset.act === 'wider') runSearch(S.q, 'list', S.idx + 1, S.center);
   if (b.dataset.act === 'retry') runSearch(S.q, 'list', S.idx, S.center);
   if (b.dataset.act === 'area') { const c = mv.map.getCenter(); show('areabtn', false); runSearch(S.q, 'list', 0, {ll: [c.lat, c.lng], source: me && hav([me.lat, me.lon], [c.lat, c.lng]) < 300 ? 'gps' : 'area'}); }
@@ -204,7 +229,12 @@ mv.map.on('moveend', () => {
 $('areabtn').addEventListener('click', () => { const c = mv.map.getCenter(); show('areabtn', false); runSearch(S.q, 'list', 0, {ll: [c.lat, c.lng], source: 'area'}); sheet('list'); });
 // location off: long-press (or right-click) the map to say where you are
 mv.map.on('contextmenu', e => {
-  if (me || drive) return;
+  if (drive) return;
+  if(freshMe()) {
+    cancelSearch(); show('results',false); q.blur();
+    chooseDest({name:'Dropped pin',sub:'',lat:e.latlng.lat,lon:e.latlng.lng,hasStreet:false});
+    return;
+  }
   manual = {lat: e.latlng.lat, lon: e.latlng.lng};
   mv.setMe([manual.lat, manual.lon], 25);
   toast('Searches will start from here. Turn on location for live navigation.', 4000);
@@ -212,7 +242,7 @@ mv.map.on('contextmenu', e => {
 
 /* ---------- preview: route estimate + destination intelligence ---------- */
 function startPoint() {
-  if (me) return {ll: [me.lat, me.lon], real: true};
+  if (freshMe()) return {ll: [me.lat, me.lon], real: true};
   if (manual) return {ll: [manual.lat, manual.lon], real: false, manual: true};
   return {ll: [mv.map.getCenter().lat, mv.map.getCenter().lng], real: false};
 }
@@ -220,13 +250,24 @@ function renderPreview(extra = {}) {
   const sp = routeOrigin || startPoint();
   const hist = destinationStats(store.byKind('real'), dest.lat, dest.lon);
   const demoHere = store.byKind('demo').filter(t => near(t, dest.lat, dest.lon)).length;
-  const from = me ? hav([me.lat, me.lon], [dest.lat, dest.lon]) : null;
-  $('preview').innerHTML = ui.preview({dest, route, routes: routeSet?.routes || [], sel: routeSel, startReal: sp.real, hist, pattern: timePattern(hist), demoHere, saved: places.isSaved(dest), fromM: from,
-    gpsNote: sp.real ? '' : sp.manual ? 'This route starts from the point you picked. Turn on location to navigate for real.' : (gpsDenied ? 'Location is off, so this route starts from the middle of the map. Long-press the map to pick your start, or turn on location to navigate.' : 'Waiting for your location, so this route starts from the middle of the map.'), ...extra});
+  const from = freshMe() ? hav([me.lat, me.lon], [dest.lat, dest.lon]) : null;
+  $('preview').innerHTML = ui.preview({dest, route, routes: routeSet?.routes || [], sel: routeSel, startReal: sp.real || !!freshMe(), hist, pattern: timePattern(hist), demoHere, saved: places.isSaved(dest), fromM: from,
+    gpsNote: sp.real ? '' : sp.manual ? 'This route starts from the point you picked. Turn on location to navigate for real.' : (gpsDenied ? 'Location is off, so this route starts from the middle of the map. Long-press the map to pick your start, or turn on location to navigate.' : 'Waiting for your location, so this route starts from the middle of the map.'), error: routeError, ...extra});
   placeFabs();
 }
 async function chooseDest(d) {
-  dest = d; route = null; routeSet = null; routeSel = 0; routeOrigin = startPoint();
+  if(drive)return;
+  cancelSearch(); addressReq?.abort();
+  show('results',false); q.blur(); dest = d; routeError = null;
+  if(!d.sub || d.hasStreet===false) {
+    const a=addressReq=new AbortController();
+    search.reverse(d,a.signal,true).then(addr=>{
+      if(dest!==d||a.signal.aborted||!addr)return;
+      d.sub=addr; d.hasStreet=true; places.addRecent(d);
+      if(!drive && sheetOpen==='preview' && !routeReq?.signal.aborted)renderPreview();
+    }).catch(()=>{});
+  }
+   route = null; routeSet = null; routeSel = 0; routeOrigin = startPoint();
   places.addRecent(d);
   mv.setDest(d); mv.drawRoute(null);
   renderPreview(); sheet('preview');
@@ -237,21 +278,21 @@ async function chooseDest(d) {
     routeSet = set; selectRoute(0, true);
   } catch (e) {
     if (dest !== d || e.code === 'aborted') return;
-    renderPreview({error: e.code === 'no_route' ? 'No driving route found to this place.' : e.code === 'bad_response' ? 'The route service sent an answer Roadlog couldn\'t read.' : 'The route service isn\'t reachable right now.'});
+    routeError = e.code === 'no_route' ? 'No driving route found to this place.' : e.code === 'bad_response' ? 'The route service sent an answer Roadlog couldn\'t read.' : 'The route service isn\'t reachable right now.'; renderPreview();
   }
 }
 function selectRoute(i, fit) {
-  routeSel = i; route = routeSet.routes[i];
+  routeError = null; routeSel = i; route = routeSet.routes[i];
   mv.drawRoutes(routeSet.routes, i, k => selectRoute(k, false));
   renderPreview();
   if (fit) mv.fit($('preview').offsetHeight);
 }
-function clearRoute() { routeReq?.abort(); route = null; routeSet = null; dest = null; routeOrigin = null; mv.drawRoute(null); mv.setDest(null); sheet(null); }
+function clearRoute() { routeError = null; addressReq?.abort(); routeReq?.abort(); route = null; routeSet = null; dest = null; routeOrigin = null; mv.drawRoute(null); mv.setDest(null); sheet(null); }
 $('preview').addEventListener('click', e => {
   const a = e.target.closest('[data-act]')?.dataset.act;
   if (a === 'close') { clearRoute(); mv.clearResults(); q.value = ''; show('clear', false); }
   if (a === 'back') { const keep = S; clearRoute(); S = keep; listRender(); showMarkers(false); mv.highlight(S.sel); }
-  if (a === 'save') { const on = places.toggleSaved(dest); renderPreview(); toast(on ? 'Saved' : 'Removed from saved', 1500); }
+  if (a === 'save') openSave(dest);
   if (a === 'retry' && dest) chooseDest(dest);
   const alt = e.target.closest('[data-route]'); if (alt && routeSet) selectRoute(+alt.dataset.route, false);
   if (a === 'start') { mv.clearResults(); startDrive(false); }
@@ -262,7 +303,12 @@ $('preview').addEventListener('click', e => {
 const ARRIVE_CONFIRM_M = 75; // raw fix within this of the route end (GPS error + entrance roads)
 // Navigator: js/nav/progress.js (ChatGPT) turns each fix into the NavState in docs/NAV-CONTRACT.md.
 async function startDrive(demo) {
-  if (drive || !route || !dest) return; // guard: a second tap must not start a second trip
+  if (drive || !route || !dest) return;
+  const current=freshMe();
+  if(!demo && current && (!routeOrigin.real || hav(routeOrigin.ll,[current.lat,current.lon])>60)) {
+    toast('Refreshing route from your current location. Tap Start when ready.');
+    chooseDest(dest);return;
+  } // guard: a second tap must not start a second trip
   const kind = demo ? 'demo' : 'real';
   const hist = destinationStats(store.byKind(kind), dest.lat, dest.lon);
   let sim = null;
@@ -271,31 +317,40 @@ async function startDrive(demo) {
   const origin = {lat: +routeOrigin.ll[0].toFixed(5), lon: +routeOrigin.ll[1].toFixed(5), label: demo ? 'Demo start' : 'Your location'};
   drive = {demo, sim, hist, session: createSession({kind, route, dest, origin, clock}), route, gate: createRerouteGate({demo}),
     nav: createNavigator(route, NAV), guide: createSpokenGuidance({voice}), gps: null, gotFix: false, arriveHits: 0, watch: null};
+  const owner=drive;
+  drive.road=createRoadInfo({onUpdate:()=>{if(drive===owner)updateRoad();}});
+  drive.latestFix=null; drive.latestState=null;
   mv.drawRoute(route); // only the chosen route while driving
   sheet(null); show('results', false);
+  document.body.classList.add('driving');
   show('top', false); show('fabs', false); show('banner', true); show('navbar', true); show('mute', true); renderMute();
   follow = true; show('recenter', false);
   mv.setNavMode(true);
-  voice.say(routing.stepText(route.steps[0], dest.name), {protect: true});   // the first turn cue waits for it to finish
+  if(demo || current) voice.say(routing.stepText(route.steps[0], dest.name), {protect: true});   // the first turn cue waits for it to finish
   if (demo) { show('simbar', true); setSimButtons(4); sim.start(); }
   else {
     // use the last real position only if it is recent; never invent one
-    if (me && Date.now() - me.t < 15000) onDriveFix(me); else watchTick(drive);
+    if (current) onDriveFix(current); else watchTick(drive);
     // GPS watchdog: notices when fixes stop arriving (tunnels, garages)
     const d = drive;
+    if(!d)return;
     d.watch = setInterval(() => { if (drive === d) watchTick(d); }, 1000);
   }
-  mv.map.setView(!demo && me ? [me.lat, me.lon] : route.geometry[0], 17);
-  try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+  mv.map.setView(!demo && current ? [current.lat, current.lon] : route.geometry[0], 17);
+  const started=drive;
+  try { if (navigator.wakeLock) {const lock=await navigator.wakeLock.request('screen'); if(drive===started)wakeLock=lock;else lock.release();} } catch (e) {}
 }
-document.addEventListener('visibilitychange', async () => { if (drive && document.visibilityState === 'visible' && navigator.wakeLock) try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {} });
+document.addEventListener('visibilitychange', async () => { const d=drive; if (d && document.visibilityState === 'visible' && navigator.wakeLock) try { const lock=await navigator.wakeLock.request('screen'); if(drive===d)wakeLock=lock;else lock.release(); } catch {} });
 
 // no new fix this second: let the navigator age the GPS state, and keep the banner honest
 function watchTick(d) {
   const st = d.nav.update(null, Date.now()), live = d.session.live();
   const {model} = d.guide.update(st, {destName: dest.name, fresh: false});     // stops any cue first if guidance went unreliable
   d.model = model;
-  if (st.step) ui.hud(hudEl, {model, live, demo: d.demo, simX: d.sim?.x || 1, hist: d.hist, destName: dest.name});
+  ui.hud(hudEl, {model, live, demo: d.demo, simX: d.sim?.x || 1, hist: d.hist, destName: dest.name});
+  if(st.gps!=='ok'){d.arriveHits=0;updateCompass(null);}
+  d.latestState=st;updateRoad();
+  placeFabs();
   setGps(st.gps);                                                  // then "GPS signal lost" can be heard
 }
 function setGps(state) {
@@ -303,7 +358,7 @@ function setGps(state) {
   const was = drive.gps; drive.gps = state;
   $('gpsnote').textContent = !drive.gotFix && state !== 'ok' ? 'Waiting for GPS signal…' : state === 'lost' ? 'GPS signal lost. Keep following the road; directions resume when it returns.' : state === 'weak' ? 'Weak GPS signal. Directions may lag.' : '';
   show('gpsnote', state !== 'ok');
-  if (state === 'lost' || !drive.gotFix) $('spd').textContent = '–';
+  if (state !== 'ok' || !drive.gotFix) $('spd').textContent = '–';
   if (state === 'lost' && drive.gotFix) { if (!drive.lostSaid) voice.say('GPS signal lost'); drive.lostSaid = true; }
   if (state === 'ok') drive.lostSaid = false;   // say it once per outage, even if the state flickers weak/lost
   if (state === 'ok' && was === 'lost') toast('GPS signal is back', 2000);
@@ -312,31 +367,44 @@ function setGps(state) {
 function onDriveFix(fix) {
   if (!drive) return;
   const r = drive.route;
-  drive.session.push(fix);                         // trip records: unchanged, tracker.js filters fixes itself
-  const live = drive.session.live();
   const now = drive.demo ? fix.t : Date.now();
   const st = drive.nav.update(fix, now);
+  if(st.fixAccepted)drive.session.push(fix);
+  const live = drive.session.live();
   if (st.gps === 'ok') drive.gotFix = true;
   setGps(st.gps);
+  drive.latestFix=fix; drive.latestState=st;
+  const reliable=st.fixAccepted && st.gps==='ok';
+  if(reliable && Number.isFinite(fix.lat)&&Number.isFinite(fix.lon)) {
+    updateCompass(fix,live.heading);
+    if(!drive.demo)drive.road.refresh(fix);
+  } else updateCompass(null);
+  updateRoad();
   const p = [fix.lat, fix.lon];
+  if(reliable) {
   mv.setMe(p, null, live.heading);
-  mv.setProgress(r, st.segIndex ?? 0, st.snapped || p);
+  if(st.routeState==='on_route') {
+    let lo=0,hi=r.cum.length-1;while(hi-lo>1){const mid=(lo+hi)>>1;if(r.cum[mid]<=st.alongM)lo=mid;else hi=mid;}
+    mv.setProgress(r,lo,pointAt(r,st.alongM));
+  }
   if (follow) {
     const z = live.currentMs > 25 ? 15 : live.currentMs > 14 ? 16 : 17;
     if (mv.map.getZoom() !== z) mv.map.setView(p, z, {animate: true}); else mv.map.panTo(p, {animate: !drive.demo || drive.sim.x < 12, duration: .5});
   }
+  }
   // Arrival: the navigator's route-progress check, confirmed by the raw position being near the
   // route end or the destination pin on two fixes in a row (one GPS jump can't end the trip).
-  const nearEnd = hav(p, r.geometry[r.geometry.length - 1]) <= ARRIVE_CONFIRM_M || hav(p, [dest.lat, dest.lon]) <= NAV.arriveRadiusM;
+  const nearEnd = reliable && (hav(p, r.geometry[r.geometry.length - 1]) <= ARRIVE_CONFIRM_M || hav(p, [dest.lat, dest.lon]) <= NAV.arriveRadiusM);
   drive.arriveHits = st.arrived && nearEnd ? drive.arriveHits + 1 : 0;
   if (drive.arriveHits >= 2) return arrive();
   if (st.reroute) maybeReroute(p, Number.isFinite(fix.heading) ? fix.heading : live.heading);
   // Turn-by-turn: the guidance engine schedules cues; speech.js speaks them now or drops them.
   // adaptive cue distances: the fix's own speed (no smoothing lag), else the trip's filtered speed
-  const speedMps = st.gps !== 'ok' ? undefined : Number.isFinite(fix.speed) && fix.speed >= 0 ? fix.speed : Number.isFinite(live.currentMs) ? live.currentMs : undefined;
+  const speedMps = st.gps !== 'ok' ? undefined : Number.isFinite(fix.speed) && fix.speed >= 0 && fix.speed<=67 ? fix.speed : Number.isFinite(live.currentMs) ? live.currentMs : undefined;
   const {model} = drive.guide.update(st, {speedMps, destName: dest.name});
   drive.model = model;
   ui.hud(hudEl, {model, live, demo: drive.demo, simX: drive.sim?.x || 1, hist: drive.hist, destName: dest.name});
+  placeFabs();
 }
 // one reroute at a time, never during the cooldown, never on demo drives (rules in reroute.js)
 function maybeReroute(p, heading) {
@@ -346,10 +414,13 @@ async function reroute(p, heading) {
   const d = drive, ctl = d.gate.begin(Date.now());
   toast('Finding a new route…', 2000);
   try {
-    const set = await routing.routes(p, [dest.lat, dest.lon], {alternatives: false, signal: ctl.signal, tries: 1, heading});
+    const set = await routing.rerouteRoutes(p, [dest.lat, dest.lon], {signal:ctl.signal, heading});
     if (drive !== d || ctl.signal.aborted) return;
     const r = set.routes[0];
-    d.route = r; route = r; d.nav.setRoute(r); d.guide.reset(); mv.drawRoute(r);
+    d.route = r; route = r; routeSet=set; routeSel=0; routeOrigin={ll:p,real:true};
+    d.arriveHits=0;d.nav.setRoute(r); d.guide.reset();mv.drawRoute(r);
+    $('routeinfo').textContent=set.routes.length===1?'Route updated · 1 route available':`Fastest estimate selected · ${set.routes.length} routes compared`;
+    show('routeinfo',true);
     voice.say('Route updated');
   } catch (e) {
     if (e.code !== 'aborted' && drive === d) toast('Could not update the route. It will try again.');
@@ -359,10 +430,12 @@ function endUi() {
   if (drive?.sim) drive.sim.stop();
   if (drive?.watch) clearInterval(drive.watch);
   drive?.gate?.cancel();
-  drive?.guide?.reset();                           // silence and forget any pending cue
+  drive?.guide?.reset();
+  drive?.road?.reset(); signsKey=''; mv.setRoadSigns([]); show('road-sign-legend',false); show('routeinfo',false); $('limitval').textContent='–';                           // silence and forget any pending cue
   show('gpsnote', false);
   try { wakeLock?.release(); } catch (e) {} wakeLock = null;
   for (const id of ['banner', 'navbar', 'mute', 'recenter', 'simbar']) show(id, false);
+  document.body.classList.remove('driving');
   show('top', true); show('fabs', true);
   mv.setNavMode(false);
   if (drive?.demo) { mv.clearMe(); if (me) mv.setMe([me.lat, me.lon], me.acc); }
@@ -372,7 +445,7 @@ function arrive() {
   const trip = d.session.finish();
   const before = destinationStats(store.byKind(trip.kind), dest.lat, dest.lon); // history before this trip
   if (!store.add(trip)) toast('Could not save on this phone (storage is off).');
-  endUi(); drive = null;
+  endUi(); drive = null; placeFabs(); updateCompass(null);
   voice.say('You have arrived');
   mv.drawRoute(null);
   openReport(trip, before, false);
@@ -397,16 +470,60 @@ $('report').addEventListener('click', e => {
 });
 $('endbtn').addEventListener('click', () => {
   if (!drive) return;
-  endUi(); drive = null; voice.stop();
+  endUi(); drive = null; placeFabs(); updateCompass(null); voice.stop();
   toast('Trip ended early, so it wasn\'t saved. Trips save when you arrive.', 4000);
-  if (route && dest) { mv.drawRoute(route); renderPreview(); sheet('preview'); mv.fit($('preview').offsetHeight); }
+  if (route && dest) { routeSet={routes:[route]}; routeSel=0; mv.drawRoute(route); renderPreview(); sheet('preview'); mv.fit($('preview').offsetHeight); }
 });
 mv.map.on('dragstart', () => { if (drive) { follow = false; show('recenter', true); } });
 $('recenter').addEventListener('click', () => { follow = true; show('recenter', false); const l = drive?.session.tracker.last; if (l) mv.map.setView([l.lat, l.lon], 17); });
 $('locbtn').addEventListener('click', () => {
-  if (me) mv.map.setView([me.lat, me.lon], 16);
+  if (freshMe()) mv.map.setView([me.lat, me.lon], 16);
   else toast(gpsDenied ? 'Location is off. Turn it on in your browser settings for this site.' : 'Looking for your location…', 5000);
 });
+function updateCompass(fix, fallback) {
+  const h=fix&&fix.speed>=2&&fix.speed<=67 ? (Number.isFinite(fix.heading)?fix.heading:fallback) : null;
+  $('headinglabel').textContent=Number.isFinite(h)?compass(h).replace('north','N').replace('south','S').replace('east','E').replace('west','W'):'N';
+  $('compass').setAttribute('aria-label',Number.isFinite(h)?'North-up map; traveling '+compass(h):'North-up map; heading unavailable');
+}
+let signsKey='';
+function updateRoad() {
+  if(!drive?.road)return;
+  const fix=drive.latestFix, st=drive.latestState;
+  const info=st?.gps==='ok' ? drive.road.current(fix,st.routeState):{limit:null,signs:[]};
+  $('limitval').textContent=info.limit??'–';
+  const key=info.signs.map(s=>s.id).join(',');
+  if(key!==signsKey){mv.setRoadSigns(info.signs);signsKey=key;}
+  show('road-sign-legend',info.signs.length>0);
+}
+let saving=null, saveCtl=null;
+function openSave(p) {
+  if(!p||drive)return; saveCtl?.abort();
+  saving={...p};
+  const old=places.findSaved(p);
+  $('saveName').value=old?.name || (p.name==='Dropped pin'||p.name==='Current location'?'':p.name);
+  $('saveAddress').textContent=p.sub || 'Address unavailable · '+p.lat.toFixed(5)+', '+p.lon.toFixed(5);
+  show('saveRemove',!!old); show('saveDialog',true); $('saveName').focus();
+  if(!p.sub||p.hasStreet===false){
+    const c=saveCtl=new AbortController();
+    search.reverse(p,c.signal,true).then(addr=>{if(saveCtl===c&&!c.signal.aborted&&saving&&addr){saving.sub=addr;$('saveAddress').textContent=addr;}}).catch(()=>{});
+  }
+}
+function closeSave(){saveCtl?.abort();saveCtl=null;saving=null;show('saveDialog',false);}
+function openSaveHere(){
+  const fix=freshMe();const center=mv.map.getCenter();
+  openSave({name:fix?'Current location':manual?'Dropped pin':'Map center',lat:fix?.lat??manual?.lat??center.lat,lon:fix?.lon??manual?.lon??center.lng,sub:'',hasStreet:false});
+}
+$('savedbtn').addEventListener('click',()=>{q.value='';show('clear',false);cancelSearch();home();});
+$('saveCancel').addEventListener('click',closeSave);
+$('saveForm').addEventListener('submit',e=>{e.preventDefault();if(!saving)return;
+  const name=$('saveName').value.trim();
+  const p=saving;
+  if(!places.saveNamed(p,name)){toast('Could not save location. Check the name or storage.');return;}
+  if(dest&&((p.id&&p.id===dest.id)||hav([p.lat,p.lon],[dest.lat,dest.lon])<25)){dest.name=name;dest.sub=p.sub||dest.sub;q.value=name;renderPreview();}
+  else home();
+  closeSave();toast('Location saved');
+});
+$('saveRemove').addEventListener('click',()=>{if(saving&&places.removeSaved(saving)){closeSave();if(dest&&sheetOpen==='preview')renderPreview();else home();toast('Saved place removed');}});
 function renderMute() {
   $('mute').innerHTML = voice.on ? '<svg viewBox="0 0 24 24" fill="none" stroke="#0b3d3a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>'
     : '<svg viewBox="0 0 24 24" fill="none" stroke="#b3261e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l5 6M22 9l-5 6"/></svg>';
@@ -426,7 +543,7 @@ function openTrips(kind) {
   $('trips').innerHTML = ui.trips(kind, lt, {real: store.byKind('real').length, demo: store.byKind('demo').length});
   sheet('trips');
 }
-$('tripsbtn').addEventListener('click', () => { show('results', false); if (!$('trips').classList.contains('hide')) return sheet(null); openTrips(histKind); });
+$('tripsbtn').addEventListener('click', () => { cancelSearch(); show('results', false); if (!$('trips').classList.contains('hide')) return sheet(null); openTrips(histKind); });
 $('trips').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.act === 'close') sheet(null);

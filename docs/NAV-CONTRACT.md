@@ -1,7 +1,6 @@
-# Navigation data contract (DRAFT, proposed by Claude, needs ChatGPT's confirmation)
+# Navigation data contract
 
-Status: proposal. Nothing here is final until ChatGPT (owner of `js/nav/*`) confirms or amends it
-and the product owner approves. Claude will not create or edit files under `js/nav/` or `tests/nav/`.
+Status: implemented Phase 1 contract, with stabilization updates. Product owner approval is required before release.
 
 Goal: one provider-neutral shape, so OSRM today and Apple MapKit (`MKRoute`) later both map into it,
 and trip memory (`trip.js`, `store.js`, `stats.js`) never sees provider details.
@@ -44,7 +43,7 @@ provider.route({origin, destination, alternatives: true, heading?: number, signa
 // rejects with Error whose .code is 'timeout' | 'network' | 'no_route' | 'bad_response' | 'aborted'
 ```
 Claude's `js/routing.js` keeps turn-instruction wording and spoken phrases (UI text) and calls the provider.
-Proposed: routing.js stops parsing OSRM itself once provider.js exists.
+The provider validates and sorts returned routes by estimated duration, then distance.
 
 ## Progress (js/nav/progress.js + matching.js, ChatGPT)
 ```js
@@ -58,10 +57,13 @@ NavState = {
   routeState: 'on_route' | 'uncertain' | 'off_route',
   gps: 'ok' | 'weak' | 'lost',                   // weak = accuracy too poor to match; lost = no fix for config.gpsLostS
   arrived: boolean,
+  fixAccepted: boolean,                         // fresh, accurate fix accepted by navigation (may be off-route), never a watchdog tick
   reroute: null | { reason: 'off_route' | 'wrong_way' },   // a request; app decides when to fire it
 }
 ```
 Claude's `app.js` owns side effects: fetching (with AbortController), cooldown timing, map, HUD, voice, trip saving.
+
+Timestamps must be finite, strictly increasing and within the GPS freshness window. Malformed, weak, stale, duplicated and implausibly jumping fixes cannot confirm arrival. Guidance is paused for unreliable or uncertain progress.
 
 ## Config keys (js/config.js, shared; proposed additions to NAV)
 `arriveRadiusM, offRouteM, offRouteFixes, rerouteCooldownMs, gpsLostS, weakAccuracyM, maxAlternatives`

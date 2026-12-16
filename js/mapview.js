@@ -5,12 +5,13 @@ import {roadlogStyle} from './mapstyle.js';
 const ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · <a href="https://project-osrm.org">OSRM</a> · <a href="https://photon.komoot.io">Photon</a>';
 const VECTOR_ATTR = '<a href="https://openfreemap.org">OpenFreeMap</a> · <a href="https://www.openmaptiles.org/">OpenMapTiles</a> · ' + ATTR;
 const hasWebGL = () => { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; } };
-const carSvg = '<svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#0b3d3a" stroke="#fff" stroke-width="3"/><path d="M17 7l7 17-7-4-7 4z" fill="#fff"/></svg>';
+const carSvg = '<svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#193d80" stroke="#fff" stroke-width="3"/><path d="M17 7l7 17-7-4-7 4z" fill="#fff"/></svg>';
 
 export function createMapView(el) {
-  const map = L.map(el, {zoomControl: false}).setView([39.5, -98.35], 4);
+  const container = typeof el === 'string' ? document.getElementById(el) : el;
+  const map = L.map(container, {zoomControl: false}).setView([39.5, -98.35], 4);
   // base map: Roadlog's vector style when the phone supports it, else the classic OSM tiles (toned down in CSS)
-  const raster = () => { el.classList.add('raster'); L.tileLayer(SERVICES.tiles, {maxZoom: 19, attribution: ATTR}).addTo(map); };
+  const raster = () => { container.classList.add('raster'); L.tileLayer(SERVICES.tiles, {maxZoom: 19, attribution: ATTR}).addTo(map); };
   let base = 'raster';
   if (window.L?.maplibreGL && window.maplibregl && hasWebGL()) {
     base = 'vector';
@@ -19,7 +20,7 @@ export function createMapView(el) {
       gl.getMaplibreMap().on('error', e => console.warn('map style', e?.error?.message || e));
     }).catch(() => { base = 'raster'; raster(); });
   } else raster();
-  let resultsLayer = null, resultMarkers = [], altLines = [];
+  let resultsLayer = null, resultMarkers = [], altLines = [], roadLayer = null;
   let me = null, acc = null, dest = null, routeCase = null, routeLine = null, doneLine = null, heading = 0, navMode = false;
 
   const dotIcon = L.divIcon({className: '', html: '<div class="dot"></div>', iconSize: [20, 20], iconAnchor: [10, 10]});
@@ -36,6 +37,17 @@ export function createMapView(el) {
       else { me.setLatLng(ll); if (navMode) me.setIcon(icon); }
       if (!navMode && accuracy) { if (!acc) acc = L.circle(ll, {radius: accuracy, color: '#1f7cf2', weight: 1, fillOpacity: .07, interactive: false}).addTo(map); else acc.setLatLng(ll).setRadius(accuracy); }
     },
+    setRoadSigns(signs) {
+      if (roadLayer) map.removeLayer(roadLayer);
+      roadLayer=null;
+      if (!signs?.length) return;
+      roadLayer=L.layerGroup().addTo(map);
+      for (const sign of signs) {
+        const stop=sign.type==='stop';
+        const html=stop?'<span class="road-stop">STOP</span>':'<span class="road-signal"><i></i><i></i><i></i></span>';
+        L.marker([sign.lat,sign.lon],{interactive:false,keyboard:false,title:stop?'Mapped stop sign':'Mapped traffic signal (not live)',icon:L.divIcon({className:'road-symbol',html,iconSize:[26,26],iconAnchor:[13,13]})}).addTo(roadLayer);
+      }
+    },
     clearMe() { if (me) map.removeLayer(me); if (acc) map.removeLayer(acc); me = acc = null; },
     setNavMode(on) { navMode = on; if (acc && on) { map.removeLayer(acc); acc = null; } if (me) me.setIcon(on ? carIcon() : dotIcon); },
     setDest(d) { if (dest) map.removeLayer(dest); dest = d ? L.marker([d.lat, d.lon], {icon: pinIcon, keyboard: false, interactive: false}).addTo(map) : null; },
@@ -45,22 +57,22 @@ export function createMapView(el) {
       routeCase = routeLine = doneLine = null; altLines = [];
       routes.forEach((r, i) => {
         if (i === sel) return;
-        const c = L.polyline(r.geometry, {color: '#8f9b99', weight: 9, opacity: .9, lineJoin: 'round'}).addTo(map);
-        const l = L.polyline(r.geometry, {color: '#c4ccca', weight: 5.5, opacity: 1, lineJoin: 'round'}).addTo(map);
+        const c = L.polyline(r.geometry, {color: '#8d9fb9', weight: 9, opacity: .9, lineJoin: 'round'}).addTo(map);
+        const l = L.polyline(r.geometry, {color: '#d3dce8', weight: 5.5, opacity: 1, lineJoin: 'round'}).addTo(map);
         for (const x of [c, l]) x.on('click', () => onPick(i));
         altLines.push(c, l);
       });
       const r = routes[sel];
-      routeCase = L.polyline(r.geometry, {color: '#0b3d3a', weight: 11, opacity: .95, lineJoin: 'round'}).addTo(map);
-      routeLine = L.polyline(r.geometry, {color: '#16a394', weight: 6.5, opacity: 1, lineJoin: 'round'}).addTo(map);
+      routeCase = L.polyline(r.geometry, {color: '#193d80', weight: 11, opacity: .95, lineJoin: 'round'}).addTo(map);
+      routeLine = L.polyline(r.geometry, {color: '#3677f5', weight: 6.5, opacity: 1, lineJoin: 'round'}).addTo(map);
     },
     drawRoute(route) {
       for (const l of altLines) map.removeLayer(l); altLines = [];
       for (const l of [routeCase, routeLine, doneLine]) if (l) map.removeLayer(l);
       routeCase = routeLine = doneLine = null;
       if (!route) return;
-      routeCase = L.polyline(route.coords, {color: '#0b3d3a', weight: 11, opacity: .95, lineJoin: 'round'}).addTo(map);
-      routeLine = L.polyline(route.coords, {color: '#16a394', weight: 6.5, opacity: 1, lineJoin: 'round'}).addTo(map);
+      routeCase = L.polyline(route.coords, {color: '#193d80', weight: 11, opacity: .95, lineJoin: 'round'}).addTo(map);
+      routeLine = L.polyline(route.coords, {color: '#3677f5', weight: 6.5, opacity: 1, lineJoin: 'round'}).addTo(map);
     },
     // grey out the part already driven
     setProgress(route, i, p) {
@@ -68,7 +80,7 @@ export function createMapView(el) {
       const done = route.coords.slice(0, i + 1).concat([p]);
       const left = [p].concat(route.coords.slice(i + 1));
       routeCase.setLatLngs(left); routeLine.setLatLngs(left);
-      if (!doneLine) doneLine = L.polyline(done, {color: '#8e9a98', weight: 6, opacity: .8}).addTo(map); else doneLine.setLatLngs(done);
+      if (!doneLine) doneLine = L.polyline(done, {color: '#a4b3c8', weight: 6, opacity: .8}).addTo(map); else doneLine.setLatLngs(done);
     },
     get base() { return base; },
     // search results as numbered pins; onPick(i) when one is tapped
@@ -97,10 +109,10 @@ export function createMapView(el) {
 export function miniMap(el, path, fallback) {
   const line = path && path.length > 1 ? path : fallback;
   if (!line || line.length < 2) { el.classList.add('hide'); return null; }
-  const m = L.map(el, {zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, touchZoom: false, tap: false});
-  L.tileLayer(SERVICES.tiles, {maxZoom: 19}).addTo(m);
-  L.polyline(line, {color: '#0b3d3a', weight: 7}).addTo(m);
-  const pl = L.polyline(line, {color: '#16a394', weight: 4}).addTo(m);
+  const m = L.map(el, {zoomControl: false, attributionControl: true, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, touchZoom: false, tap: false});
+  L.tileLayer(SERVICES.tiles, {maxZoom: 19, attribution: ATTR}).addTo(m);
+  L.polyline(line, {color: '#193d80', weight: 7}).addTo(m);
+  const pl = L.polyline(line, {color: '#3677f5', weight: 4}).addTo(m);
   L.marker(line[0], {icon: L.divIcon({className: '', html: '<div class="startm"></div>', iconSize: [14, 14], iconAnchor: [7, 7]})}).addTo(m);
   L.marker(line[line.length - 1], {icon: L.divIcon({className: '', html: '<div class="pinm"></div>', iconSize: [28, 28], iconAnchor: [14, 28]})}).addTo(m);
   m.fitBounds(pl.getBounds(), {padding: [24, 24]});

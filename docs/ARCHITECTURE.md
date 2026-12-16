@@ -1,6 +1,6 @@
 # Roadlog architecture
 
-Plain ES modules, no build step, served as-is by GitHub Pages. Leaflet is the only library.
+Plain ES modules, no build step, served as-is by GitHub Pages. Leaflet renders the map, with optional MapLibre/OpenFreeMap vector tiles and raster fallback.
 
 ## Modules
 
@@ -21,7 +21,9 @@ Plain ES modules, no build step, served as-is by GitHub Pages. Leaflet is the on
 | `js/reroute.js` | When the app may request a reroute: cooldown, one at a time, cancel | no |
 | `js/search.js` | Nearby-first search: intent (category, business, address), providers, distance ranking | no |
 | `js/hours.js` | Reads OpenStreetMap opening hours (common forms only; unknown forms give no status) | no |
-| `js/places.js` | Saved and recent destinations | no |
+| `js/places.js` | Named saved and recent destinations | no |
+| `js/roadinfo.js` | Bounded, cached mapped speed limits and stop/signal landmarks | no |
+| `js/sheets.js` | Pointer and keyboard controls for sheet expansion/collapse | yes |
 | `js/mapstyle.js` | Roadlog's map colors on top of the free OpenFreeMap Positron vector style | no |
 | `js/sim.js` | Demo drive: pretend car with acceleration and braking, on its own clock | no |
 | `js/voice.js` | Spoken directions | speech only |

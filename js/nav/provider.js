@@ -25,7 +25,7 @@ function fail(code, message, cause) {
 function convertRoute(raw, index) {
   if (!Array.isArray(raw.geometry?.coordinates) || raw.geometry.coordinates.length < 2 ||
       !raw.geometry.coordinates.every(p => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90) ||
-      !Number.isFinite(raw.distance) || !Number.isFinite(raw.duration))
+      !Number.isFinite(raw.distance) || raw.distance < 0 || !Number.isFinite(raw.duration) || raw.duration < 0)
     throw fail('bad_response', 'Routing provider returned an invalid route');
   const geometry = raw.geometry.coordinates.map(([lon, lat]) => [lat, lon]);
   if (!geometry.every(validPoint)) throw fail('bad_response', 'Route geometry contains invalid coordinates');
@@ -123,7 +123,7 @@ export async function route({origin, destination, alternatives = true, heading, 
         data?.message || `Routing service returned HTTP ${response.status}`);
     if (data?.code !== 'Ok' || !Array.isArray(data.routes) || !data.routes.length)
       throw fail('bad_response', data?.message || 'Routing service returned no valid routes');
-    const routes = data.routes.slice(0, alternatives ? maxRoutes : 1).map(convertRoute);
+    const routes = data.routes.slice(0, alternatives ? maxRoutes : 1).map(convertRoute).sort((a,b) => a.durationS - b.durationS || a.distanceM - b.distanceM);
     return {routes, origin: origin.slice(), destination: destination.slice(), requestedAt: Date.now()};
   } finally {
     clearTimeout(timer);

@@ -38,6 +38,16 @@ export async function routes(from, to, {alternatives = true, signal, tries = 2, 
   throw err;
 }
 
+// Try every alternative the provider is willing to return, then fall back
+// to an unconstrained heading only if the constrained request finds no road.
+export async function rerouteRoutes(from,to,{heading,signal}={}) {
+  try { return await routes(from,to,{alternatives:true,signal,tries:1,heading}); }
+  catch(e) {
+    if(e.code!=='no_route'||!Number.isFinite(heading)||signal?.aborted)throw e;
+    return routes(from,to,{alternatives:true,signal,tries:1});
+  }
+}
+
 // one route (kept for callers that only need the best one)
 export async function route(from, to, tries = 2, signal) { return (await routes(from, to, {alternatives: false, tries, signal})).routes[0]; }
 
