@@ -58,7 +58,7 @@ export function createNavigator(inputRoute, config = {}) {
     return future >= 0 ? future : Math.max(0, route.steps.length - 1);
   }
 
-  function snapshot(nowMs, reroute = null) {
+  function snapshot(nowMs, reroute = null, allowArrival = false) {
     const measuredProgress = clamp(alongM, 0, route._measuredM);
     const fraction = route._measuredM > 0 ? measuredProgress / route._measuredM : 0;
     const providerProgress = fraction * route.distanceM;
@@ -71,7 +71,7 @@ export function createNavigator(inputRoute, config = {}) {
     const toManeuverM = Math.max(0, atM - measuredProgress);
     const destination = route.geometry[route.geometry.length - 1];
     const destinationDistanceM = lastFix ? hav([lastFix.lat, lastFix.lon], destination) : Infinity;
-    const arrived = gps === 'ok' && remainingM <= cfg.arriveRadiusM && destinationDistanceM <= cfg.arriveRadiusM;
+    const arrived = allowArrival && gps === 'ok' && remainingM <= cfg.arriveRadiusM && destinationDistanceM <= cfg.arriveRadiusM;
     return {
       alongM: measuredProgress, remainingM, remainingS,
       etaMs: finite(nowMs) ? nowMs + remainingS * 1000 : null,
@@ -147,7 +147,7 @@ export function createNavigator(inputRoute, config = {}) {
       if (wrongCount >= cfg.wrongWayFixes && !reroute) reroute = {reason: 'wrong_way'};
     } else wrongCount = 0;
 
-    return snapshot(nowMs, reroute);
+    return snapshot(nowMs, reroute, true);
   }
 
   function setRoute(nextRoute) {
