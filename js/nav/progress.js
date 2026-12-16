@@ -1,5 +1,5 @@
 // Provider-independent navigation progress. No DOM, timers, network, or reroute side effects.
-import {cumulative} from '../geo.js';
+import {cumulative, hav} from '../geo.js';
 import {matchPosition} from './matching.js';
 
 const finite = Number.isFinite;
@@ -38,7 +38,7 @@ export function createNavigator(inputRoute, config = {}) {
     wrongWayFixes: Number.isInteger(config.wrongWayFixes) ? Math.max(1, config.wrongWayFixes) : 2,
   };
   let alongM = 0, segIndex = 0, offCount = 0, wrongCount = 0;
-  let lastFixAt = null, firstUpdateAt = null, lastProgressAt = null, lastMatch = null, gps = 'weak';
+  let lastFixAt = null, firstUpdateAt = null, lastProgressAt = null, lastMatch = null, lastFix = null, gps = 'weak';
   let rejectedJump = false;
 
   function stepIndexAt(distance) {
@@ -57,7 +57,9 @@ export function createNavigator(inputRoute, config = {}) {
     const nextStep = route.steps[index + 1] || null;
     const atM = step ? (step.atM ?? step.at ?? 0) : route.distanceM;
     const toManeuverM = Math.max(0, atM - measuredProgress);
-    const arrived = remainingM <= cfg.arriveRadiusM || (remainingM < 25 && (lastMatch?.distanceM ?? Infinity) < 40);
+    const destination = route.geometry[route.geometry.length - 1];
+    const destinationDistanceM = lastFix ? hav([lastFix.lat, lastFix.lon], destination) : Infinity;
+    const arrived = remainingM <= cfg.arriveRadiusM && destinationDistanceM <= cfg.arriveRadiusM;
     return {
       alongM: measuredProgress, remainingM, remainingS,
       etaMs: finite(nowMs) ? nowMs + remainingS * 1000 : null,
@@ -107,6 +109,7 @@ export function createNavigator(inputRoute, config = {}) {
     }
 
     lastMatch = match;
+    lastFix = {lat: fix.lat, lon: fix.lon};
     segIndex = match.segmentIndex;
 
     if (match.distanceM > cfg.offRouteM) {
@@ -134,7 +137,7 @@ export function createNavigator(inputRoute, config = {}) {
 
   function setRoute(nextRoute) {
     route = prepareRoute(nextRoute);
-    alongM = 0; segIndex = 0; offCount = 0; wrongCount = 0; lastProgressAt = null; lastMatch = null; rejectedJump = false;
+    alongM = 0; segIndex = 0; offCount = 0; wrongCount = 0; lastProgressAt = null; lastMatch = null; lastFix = null; rejectedJump = false;
   }
 
   return {update, setRoute, get route() { return route; }};
