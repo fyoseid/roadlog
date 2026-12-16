@@ -1,12 +1,13 @@
 // Roadlog: wires the modules together. Screens: search -> preview -> driving -> report; plus trips.
 import {NAV} from './config.js';
 import {hav, compass, pointAt} from './geo.js';
-import {createRoadInfo} from './roadinfo.js';
+import * as roadInfo from './roadinfo.js';
+import {roadSignView,roadSignPanel} from './road-sign-ui.js';
 import {installSheetGestures} from './sheets.js';
 import * as store from './store.js';
 import {destinationStats, timePattern, lifetime, near} from './stats.js';
 import * as routing from './routing.js';
-import {createRerouteGate} from './reroute.js';
+import {createRerouteGate, rerouteDecision} from './reroute.js';
 import {createNavigator} from './nav/progress.js';
 import {createSpokenGuidance} from './speech.js';
 import {createSession} from './trip.js';
@@ -55,6 +56,25 @@ function placeFabs() {
 }
 window.addEventListener('resize', placeFabs);
 installSheetGestures(['preview','trips','report','list'].map($),placeFabs);
+
+/* ---------- Upcoming turns: display only; navigation engine remains authoritative ---------- */
+let turnsOpen=false, renderedTurnList='';
+function setTurnsOpen(on) {
+  turnsOpen=Boolean(on && drive);
+  show('turnPanel',turnsOpen);
+  $('turnToggle').setAttribute('aria-expanded',String(turnsOpen));
+  if(turnsOpen) refreshTurns(drive,drive.latestState,drive.model);
+  else {$('turnRows').innerHTML='';renderedTurnList='';}
+  placeFabs();
+}
+function refreshTurns(d,st,model) {
+  if(!turnsOpen||!d)return;
+  const html=ui.upcomingTurns(d.route,st,model,dest?.name);
+  if(html!==renderedTurnList){$('turnRows').innerHTML=html;renderedTurnList=html;}
+}
+$('turnToggle').addEventListener('click',()=>setTurnsOpen(!turnsOpen));
+document.addEventListener('click',e=>{if(turnsOpen&&!$('banner').contains(e.target))setTurnsOpen(false);},true);
+document.addEventListener('keydown',e=>{if(turnsOpen&&e.key==='Escape'){e.preventDefault();setTurnsOpen(false);$('turnToggle').focus();}});
 
 /* ---------- GPS ---------- */
 function startGps() {
@@ -202,7 +222,7 @@ async function runSearch(v, mode, idx = 0, centerOverride) {
 async function fillAddresses(ctl) {
   for (const r of S.items.slice(0, 8)) {
     if (r.hasStreet || ctl.signal.aborted || S.ctl!==ctl) continue;
-    if (addrCache.has(r.id)) { r.address = addrCache.get(r.id); continue; }
+    if (addrCache.has(r.id)) { r.address = addrCache.get(r.id); r.hasStreet=true; continue; }
     try { const address = await search.reverse(r, ctl.signal); if(address&&!ctl.signal.aborted){r.address=address;r.hasStreet=true;addrCache.set(r.id,address);} } catch {}
   }
   if (!ctl.signal.aborted && S.ctl === ctl) (S.mode === 'list' ? listRender() : liveRender());
@@ -210,7 +230,7 @@ async function fillAddresses(ctl) {
 
 function openList(v) {
   show('results', false); q.blur();
-  if (S.q === v && S.items.length && !S.loading && (S.intent?.kind!=='address' || S.items.some(r=>r.hasStreet))) { S.mode = 'list'; listRender(); showMarkers(true); }
+  if (S.q === v && S.items.length && !S.loading && (S.intent?.kind!=='address' || S.items.some(r=>r.hasStreet))) { cancelSearch(); S.mode = 'list'; listRender(); showMarkers(true); }
   else runSearch(v, 'list');
   sheet('list');
 }
@@ -288,11 +308,11 @@ async function chooseDest(d) {
   if(drive)return;
   cancelSearch(); addressReq?.abort();
   show('results',false); q.blur(); dest = d; routeError = null;
-  if(!d.sub || d.hasStreet===false) {
+  if(!d.sub || d.hasStreet!==true) {
     const a=addressReq=new AbortController();
     search.reverse(d,a.signal,true).then(addr=>{
       if(dest!==d||a.signal.aborted||!addr)return;
-      d.sub=addr; d.hasStreet=true; places.addRecent(d);
+      d.sub=addr; d.hasStreet=true; places.addRecent(d); places.updateSavedAddress(d,addr);
       if(!drive && sheetOpen==='preview' && !routeReq?.signal.aborted)renderPreview();
     }).catch(()=>{});
   }
@@ -347,7 +367,7 @@ async function startDrive(demo) {
   drive = {demo, sim, hist, session: createSession({kind, route, dest, origin, clock}), route, gate: createRerouteGate({demo}),
     nav: createNavigator(route, NAV), guide: createSpokenGuidance({voice}), gps: null, gotFix: false, arriveHits: 0, watch: null};
   const owner=drive;
-  drive.road=createRoadInfo({onUpdate:()=>{if(drive===owner)updateRoad();}});
+  drive.road=roadInfo.createRoadInfo({onUpdate:()=>{if(drive===owner)updateRoad();}});
   drive.latestFix=null; drive.latestState=null;
   mv.drawRoute(route); // only the chosen route while driving
   sheet(null); show('results', false);
@@ -377,8 +397,9 @@ function watchTick(d) {
   const {model} = d.guide.update(st, {destName: dest.name, fresh: false});     // stops any cue first if guidance went unreliable
   d.model = model;
   ui.hud(hudEl, {model, live, demo: d.demo, simX: d.sim?.x || 1, hist: d.hist, destName: dest.name});
+  refreshTurns(d,st,model);
   if(st.gps!=='ok'){d.arriveHits=0;updateCompass(null);}
-  d.latestState=st;updateRoad();
+  d.latestState=st;d.latestStateRoute=d.route;updateRoad();
   placeFabs();
   setGps(st.gps);                                                  // then "GPS signal lost" can be heard
 }
@@ -402,11 +423,11 @@ function onDriveFix(fix) {
   const live = drive.session.live();
   if (st.gps === 'ok') drive.gotFix = true;
   setGps(st.gps);
-  drive.latestFix=fix; drive.latestState=st;
+  drive.latestFix=fix; drive.latestState=st; drive.latestStateRoute=drive.route;
   const reliable=st.fixAccepted && st.gps==='ok';
   if(reliable && Number.isFinite(fix.lat)&&Number.isFinite(fix.lon)) {
     updateCompass(fix,live.heading);
-    if(!drive.demo)drive.road.refresh(fix);
+    if(!drive.demo){const a=st.alongM||0;drive.road.refresh(fix,{points:[600,1400].map(m=>pointAt(r,Math.min(a+m,r.cum[r.cum.length-1])))});}   // fetch road data ahead along the route
   } else updateCompass(null);
   updateRoad();
   const p = [fix.lat, fix.lon];
@@ -433,6 +454,7 @@ function onDriveFix(fix) {
   const {model} = drive.guide.update(st, {speedMps, destName: dest.name});
   drive.model = model;
   ui.hud(hudEl, {model, live, demo: drive.demo, simX: drive.sim?.x || 1, hist: drive.hist, destName: dest.name});
+  refreshTurns(drive,st,model);
   placeFabs();
 }
 // one reroute at a time, never during the cooldown, never on demo drives (rules in reroute.js)
@@ -440,27 +462,32 @@ function maybeReroute(p, heading) {
   if (drive.gate.allow(Date.now(), drive.gps)) reroute(p, heading);
 }
 async function reroute(p, heading) {
-  const d = drive, ctl = d.gate.begin(Date.now());
+  const d = drive, ctl = d.gate.begin(Date.now()); let ok = false;
   toast('Finding a new route…', 2000);
   try {
     const set = await routing.rerouteRoutes(p, [dest.lat, dest.lon], {signal:ctl.signal, heading});
     if (drive !== d || ctl.signal.aborted) return;
+    const decision = rerouteDecision(d.latestState, {from: p, fix: d.latestFix, nowMs: Date.now()});
+    if (decision === 'on_route') { ok = true; return; }   // back on the route meanwhile: keep it
+    if (decision !== 'apply') { ok = undefined; return; } // weak GPS or moved on: keep the old route, ask again later
     const r = set.routes[0];
     d.route = r; route = r; routeSet=set; routeSel=0; routeOrigin={ll:p,real:true};
     d.arriveHits=0;d.nav.setRoute(r); d.guide.reset();mv.drawRoute(r);
+    updateRoad(); // clear the old-route signs until a state for the replacement route arrives
     $('routeinfo').textContent=set.routes.length===1?'Route updated · 1 route available':`Fastest estimate selected · ${set.routes.length} routes compared`;
     show('routeinfo',true);
-    voice.say('Route updated');
+    voice.say('Route updated'); ok = true;
   } catch (e) {
     if (e.code !== 'aborted' && drive === d) toast('Could not update the route. It will try again.');
-  } finally { d.gate.end(ctl); }
+  } finally { d.gate.end(ctl, ok); }   // failures make the next try wait longer
 }
 function endUi() {
+  setTurnsOpen(false);
   if (drive?.sim) drive.sim.stop();
   if (drive?.watch) clearInterval(drive.watch);
   drive?.gate?.cancel();
   drive?.guide?.reset();
-  drive?.road?.reset(); signsKey=''; mv.setRoadSigns([]); show('road-sign-legend',false); show('routeinfo',false); $('limitval').textContent='–';                           // silence and forget any pending cue
+  drive?.road?.reset(); signsKey=''; signPanelHtml=''; $('roadSignPanel').innerHTML=''; mv.setRoadSigns([]); show('road-sign-legend',false); show('routeinfo',false); $('limitval').textContent='–';                           // silence and forget any pending cue
   show('gpsnote', false);
   try { wakeLock?.release(); } catch (e) {} wakeLock = null;
   for (const id of ['banner', 'navbar', 'mute', 'recenter', 'simbar']) show(id, false);
@@ -514,15 +541,22 @@ function updateCompass(fix, fallback) {
   $('headinglabel').textContent=Number.isFinite(h)?compass(h).replace('north','N').replace('south','S').replace('east','E').replace('west','W'):'N';
   $('compass').setAttribute('aria-label',Number.isFinite(h)?'North-up map; traveling '+compass(h):'North-up map; heading unavailable');
 }
-let signsKey='';
+let signsKey='',signPanelHtml='';
 function updateRoad() {
   if(!drive?.road)return;
-  const fix=drive.latestFix, st=drive.latestState;
-  const info=st?.gps==='ok' ? drive.road.current(fix,st.routeState):{limit:null,signs:[]};
+  // Lazily replace the tracker on route identity change, without touching the engine's reroute wiring.
+  if(drive.signTrackerRoute!==drive.route){
+    drive.signTrackerRoute=drive.route;
+    drive.signTracker=roadInfo.createSignTracker?.(drive.route) ?? null;
+  }
+  const info=roadSignView({road:drive.road,tracker:drive.signTracker,fix:drive.latestFix,state:drive.latestState,
+    demo:drive.demo,routeMatches:drive.latestStateRoute===drive.route});
   $('limitval').textContent=info.limit??'–';
-  const key=info.signs.map(s=>s.id).join(',');
-  if(key!==signsKey){mv.setRoadSigns(info.signs);signsKey=key;}
-  show('road-sign-legend',info.signs.length>0);
+  const key=info.mapSigns.map(s=>[s.type,s.id,s.lat,s.lon].join(':')).sort().join(',');
+  if(key!==signsKey){mv.setRoadSigns(info.mapSigns);signsKey=key;}
+  show('road-sign-legend',info.mapSigns.length>0);
+  const html=roadSignPanel(info);
+  if(html!==signPanelHtml){$('roadSignPanel').innerHTML=html;signPanelHtml=html;placeFabs();}
 }
 let saving=null, saveCtl=null;
 function openSave(p) {
@@ -532,9 +566,9 @@ function openSave(p) {
   $('saveName').value=old?.name || (p.name==='Dropped pin'||p.name==='Current location'?'':p.name);
   $('saveAddress').textContent=p.sub || 'Address unavailable · '+p.lat.toFixed(5)+', '+p.lon.toFixed(5);
   show('saveRemove',!!old); show('saveDialog',true); $('saveName').focus();
-  if(!p.sub||p.hasStreet===false){
+  if(!p.sub||p.hasStreet!==true){
     const c=saveCtl=new AbortController();
-    search.reverse(p,c.signal,true).then(addr=>{if(saveCtl===c&&!c.signal.aborted&&saving&&addr){saving.sub=addr;$('saveAddress').textContent=addr;}}).catch(()=>{});
+    search.reverse(p,c.signal,true).then(addr=>{if(saveCtl===c&&!c.signal.aborted&&saving&&addr){saving.sub=addr;saving.hasStreet=true;$('saveAddress').textContent=addr;}}).catch(()=>{});
   }
 }
 function closeSave(){saveCtl?.abort();saveCtl=null;saving=null;show('saveDialog',false);}
@@ -548,7 +582,7 @@ $('saveForm').addEventListener('submit',e=>{e.preventDefault();if(!saving)return
   const name=$('saveName').value.trim();
   const p=saving;
   if(!places.saveNamed(p,name)){toast('Could not save location. Check the name or storage.');return;}
-  if(dest&&((p.id&&p.id===dest.id)||hav([p.lat,p.lon],[dest.lat,dest.lon])<25)){dest.name=name;dest.sub=p.sub||dest.sub;q.value=name;renderPreview();}
+  if(dest&&((p.id&&p.id===dest.id)||hav([p.lat,p.lon],[dest.lat,dest.lon])<25)){dest.name=name;dest.sub=p.sub||dest.sub;dest.hasStreet=p.hasStreet||dest.hasStreet;q.value=name;renderPreview();}
   else home();
   closeSave();toast('Location saved');
 });
@@ -586,6 +620,11 @@ let seen = false; try { seen = localStorage.getItem('roadlog.seenNote') === '1';
 if (!seen) show('modal', true);
 $('okmodal').addEventListener('click', () => { show('modal', false); try { localStorage.setItem('roadlog.seenNote', '1'); } catch (e) {} });
 store.load();
+fetch('./build.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(b=>{
+  if(b && /^[a-f0-9]{40}$/.test(b.commit)) {
+    const el=$('buildVersion'); el.textContent='Build '+b.commit.slice(0,7); el.title=b.commit;
+  }
+}).catch(()=>{});
 startGps();
 // test hook
 window.roadlog = {get drive() { return drive; }, get route() { return route; }, get routeSet() { return routeSet; }, onDriveFix: f => onDriveFix(f), get model() { return drive?.model; }, startDrive: demo => startDrive(demo), get S() { return S; }, map: mv.map, store, chooseDest};
