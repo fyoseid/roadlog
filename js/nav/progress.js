@@ -78,7 +78,7 @@ export function createNavigator(inputRoute, config = {}) {
     }
     if (!validFix(fix)) return snapshot(nowMs);
     if (finite(fix.t) && lastFixAt != null && fix.t < lastFixAt) return snapshot(nowMs);
-    if (finite(fix.acc) && fix.acc > cfg.weakAccuracyM) {
+    if (!finite(fix.acc) || fix.acc > cfg.weakAccuracyM) {
       gps = 'weak';
       return snapshot(nowMs);
     }
