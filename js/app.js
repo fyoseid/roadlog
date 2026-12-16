@@ -6,7 +6,7 @@ import {installSheetGestures} from './sheets.js';
 import * as store from './store.js';
 import {destinationStats, timePattern, lifetime, near} from './stats.js';
 import * as routing from './routing.js';
-import {createRerouteGate, rerouteStillNeeded} from './reroute.js';
+import {createRerouteGate, rerouteDecision} from './reroute.js';
 import {createNavigator} from './nav/progress.js';
 import {createSpokenGuidance} from './speech.js';
 import {createSession} from './trip.js';
@@ -445,7 +445,9 @@ async function reroute(p, heading) {
   try {
     const set = await routing.rerouteRoutes(p, [dest.lat, dest.lon], {signal:ctl.signal, heading});
     if (drive !== d || ctl.signal.aborted) return;
-    if (!rerouteStillNeeded(d.latestState)) { ok = true; return; }   // back on the route meanwhile: keep it
+    const decision = rerouteDecision(d.latestState, {from: p, fix: d.latestFix, nowMs: Date.now()});
+    if (decision === 'on_route') { ok = true; return; }   // back on the route meanwhile: keep it
+    if (decision !== 'apply') { ok = undefined; return; } // weak GPS or moved on: keep the old route, ask again later
     const r = set.routes[0];
     d.route = r; route = r; routeSet=set; routeSel=0; routeOrigin={ll:p,real:true};
     d.arriveHits=0;d.nav.setRoute(r); d.guide.reset();mv.drawRoute(r);
