@@ -64,10 +64,11 @@ function convertRoute(raw, index) {
 export async function route({origin, destination, alternatives = true, heading, signal} = {}) {
   if (!validPoint(origin) || !validPoint(destination))
     throw new TypeError('origin and destination must be [lat, lon] coordinate pairs');
-  const max = Math.max(0, Math.min(3, Number(NAV.maxAlternatives) || 3));
-  const altParam = alternatives ? Math.max(1, max) : false;
+  const maxRoutes = Math.max(1, Math.min(3, Number(NAV.maxAlternatives) || 3));
+  // OSRM's integer is the number of alternatives in addition to the primary route.
+  const altParam = alternatives ? Math.max(0, maxRoutes - 1) : false;
   const coords = [origin, destination].map(([lat, lon]) => `${lon},${lat}`).join(';');
-  const url = `${SERVICES.router}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${altParam}${Number.isFinite(heading) ? `& bearings=${encodeURIComponent(heading + ',45;')}`.replace(' ', '') : ''}`;
+  const url = `${SERVICES.router}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${altParam}`;
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; controller.abort(); }, SERVICES.timeoutMs || 10000);
@@ -89,7 +90,7 @@ export async function route({origin, destination, alternatives = true, heading, 
     if (data.code === 'NoRoute') throw fail('no_route', 'No driving route was found');
     if (data.code !== 'Ok' || !Array.isArray(data.routes) || !data.routes.length)
       throw fail('bad_response', data.message || 'Routing service returned no valid routes');
-    const routes = data.routes.slice(0, alternatives ? max + 1 : 1).map(convertRoute);
+    const routes = data.routes.slice(0, alternatives ? maxRoutes : 1).map(convertRoute);
     return {routes, origin: origin.slice(), destination: destination.slice(), requestedAt: Date.now()};
   } finally {
     clearTimeout(timer);
