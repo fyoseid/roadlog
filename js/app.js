@@ -56,6 +56,25 @@ function placeFabs() {
 window.addEventListener('resize', placeFabs);
 installSheetGestures(['preview','trips','report','list'].map($),placeFabs);
 
+/* ---------- Upcoming turns: display only; navigation engine remains authoritative ---------- */
+let turnsOpen=false, renderedTurnList='';
+function setTurnsOpen(on) {
+  turnsOpen=Boolean(on && drive);
+  show('turnPanel',turnsOpen);
+  $('turnToggle').setAttribute('aria-expanded',String(turnsOpen));
+  if(turnsOpen) refreshTurns(drive,drive.latestState,drive.model);
+  else {$('turnRows').innerHTML='';renderedTurnList='';}
+  placeFabs();
+}
+function refreshTurns(d,st,model) {
+  if(!turnsOpen||!d)return;
+  const html=ui.upcomingTurns(d.route,st,model,dest?.name);
+  if(html!==renderedTurnList){$('turnRows').innerHTML=html;renderedTurnList=html;}
+}
+$('turnToggle').addEventListener('click',()=>setTurnsOpen(!turnsOpen));
+document.addEventListener('click',e=>{if(turnsOpen&&!$('banner').contains(e.target))setTurnsOpen(false);},true);
+document.addEventListener('keydown',e=>{if(turnsOpen&&e.key==='Escape'){e.preventDefault();setTurnsOpen(false);$('turnToggle').focus();}});
+
 /* ---------- GPS ---------- */
 function startGps() {
   if (!('geolocation' in navigator)) { gpsDenied = true; return; }
@@ -377,6 +396,7 @@ function watchTick(d) {
   const {model} = d.guide.update(st, {destName: dest.name, fresh: false});     // stops any cue first if guidance went unreliable
   d.model = model;
   ui.hud(hudEl, {model, live, demo: d.demo, simX: d.sim?.x || 1, hist: d.hist, destName: dest.name});
+  refreshTurns(d,st,model);
   if(st.gps!=='ok'){d.arriveHits=0;updateCompass(null);}
   d.latestState=st;updateRoad();
   placeFabs();
@@ -433,6 +453,7 @@ function onDriveFix(fix) {
   const {model} = drive.guide.update(st, {speedMps, destName: dest.name});
   drive.model = model;
   ui.hud(hudEl, {model, live, demo: drive.demo, simX: drive.sim?.x || 1, hist: drive.hist, destName: dest.name});
+  refreshTurns(drive,st,model);
   placeFabs();
 }
 // one reroute at a time, never during the cooldown, never on demo drives (rules in reroute.js)
@@ -456,6 +477,7 @@ async function reroute(p, heading) {
   } finally { d.gate.end(ctl); }
 }
 function endUi() {
+  setTurnsOpen(false);
   if (drive?.sim) drive.sim.stop();
   if (drive?.watch) clearInterval(drive.watch);
   drive?.gate?.cancel();
