@@ -1,99 +1,123 @@
-// Stateful but provider-independent navigation progress.
-// Feed accepted GPS positions into update(); the caller owns GPS permissions,
-// reroute requests, route replacement, and UI presentation.
-
+// Provider-independent navigation progress. No DOM, timers, network, or reroute side effects.
 import {cumulative} from '../geo.js';
 import {matchPosition} from './matching.js';
 
 const finite = Number.isFinite;
+const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+const validFix = f => f && finite(f.lat) && finite(f.lon) &&
+  Math.abs(f.lat) <= 90 && Math.abs(f.lon) <= 180;
 
 function prepareRoute(route) {
-  if (!route || !Array.isArray(route.coords) || route.coords.length < 2)
-    throw new TypeError('route must contain at least two coordinates');
-  const cum = Array.isArray(route.cum) && route.cum.length === route.coords.length
-    ? route.cum.slice() : cumulative(route.coords);
-  const measuredDistance = cum[cum.length - 1] || 0;
-  const distanceM = finite(route.distance) && route.distance > 0 ? route.distance : measuredDistance;
-  return {...route, cum, distance: distanceM};
+  const geometry = route?.geometry || route?.coords;
+  if (!Array.isArray(geometry) || geometry.length < 2)
+    throw new TypeError('route must contain at least two geometry points');
+  const measuredCum = cumulative(geometry);
+  const cumM = Array.isArray(route.cumM) && route.cumM.length === geometry.length
+    ? route.cumM.slice() : Array.isArray(route.cum) && route.cum.length === geometry.length
+      ? route.cum.slice() : measuredCum;
+  const measuredM = measuredCum[measuredCum.length - 1];
+  const distanceM = finite(route.distanceM) && route.distanceM > 0 ? route.distanceM
+    : finite(route.distance) && route.distance > 0 ? route.distance : measuredM;
+  const durationS = finite(route.durationS) ? route.durationS : finite(route.duration) ? route.duration : 0;
+  const steps = Array.isArray(route.steps) ? route.steps : [];
+  return {...route, geometry, coords: geometry, cumM, cum: cumM, distanceM, distance: distanceM,
+    durationS, duration: durationS, steps, _measuredM: measuredM};
 }
 
-export function createRouteProgress(inputRoute, options = {}) {
-  const route = prepareRoute(inputRoute);
+export function createNavigator(inputRoute, config = {}) {
+  let route = prepareRoute(inputRoute);
   const cfg = {
-    offRouteM: finite(options.offRouteM) ? options.offRouteM : 55,
-    offRouteFixes: Number.isInteger(options.offRouteFixes) ? Math.max(1, options.offRouteFixes) : 3,
-    rerouteCooldownMs: finite(options.rerouteCooldownMs) ? Math.max(0, options.rerouteCooldownMs) : 12000,
-    maxAccuracyM: finite(options.maxAccuracyM) ? options.maxAccuracyM : 50,
-    backtrackToleranceM: finite(options.backtrackToleranceM) ? Math.max(0, options.backtrackToleranceM) : 20,
-    arriveRadiusM: finite(options.arriveRadiusM) ? Math.max(0, options.arriveRadiusM) : 35,
+    arriveRadiusM: finite(config.arriveRadiusM) ? config.arriveRadiusM : 35,
+    offRouteM: finite(config.offRouteM) ? config.offRouteM : 55,
+    offRouteFixes: Number.isInteger(config.offRouteFixes) ? Math.max(1, config.offRouteFixes) : 3,
+    gpsLostS: finite(config.gpsLostS) ? config.gpsLostS : 10,
+    weakAccuracyM: finite(config.weakAccuracyM) ? config.weakAccuracyM : 50,
+    wrongWayAngleDeg: finite(config.wrongWayAngleDeg) ? config.wrongWayAngleDeg : 135,
+    wrongWayFixes: Number.isInteger(config.wrongWayFixes) ? Math.max(1, config.wrongWayFixes) : 2,
+    backtrackToleranceM: finite(config.backtrackToleranceM) ? config.backtrackToleranceM : 12,
   };
+  let alongM = 0, segIndex = 0, offCount = 0, wrongCount = 0;
+  let lastFixAt = null, firstUpdateAt = null, lastMatch = null, gps = 'lost';
 
-  let progressM = 0;
-  let segmentIndex = 0;
-  let offRouteCount = 0;
-  let lastRerouteAt = -Infinity;
-  let lastAcceptedAt = null;
-  let gpsLost = false;
-  let lastMatch = null;
+  function stepIndexAt(distance) {
+    let index = 0;
+    for (let i = 0; i < route.steps.length; i++) {
+      const at = route.steps[i].atM ?? route.steps[i].at ?? 0;
+      if (at <= distance) index = i; else break;
+    }
+    return index;
+  }
 
-  function snapshot(extra = {}) {
-    const remainingM = Math.max(0, route.distance - progressM);
-    const ratio = route.distance > 0 ? Math.max(0, Math.min(1, remainingM / route.distance)) : 0;
+  function snapshot(nowMs, reroute = null) {
+    const measuredProgress = clamp(alongM, 0, route._measuredM);
+    const fraction = route._measuredM > 0 ? measuredProgress / route._measuredM : 0;
+    const providerProgress = fraction * route.distanceM;
+    const remainingM = Math.max(0, route.distanceM - providerProgress);
+    const remainingS = Math.max(0, route.durationS * (1 - fraction));
+    const index = stepIndexAt(providerProgress);
+    const step = route.steps[index] || null;
+    const nextStep = route.steps[index + 1] || null;
+    const atM = step ? (step.atM ?? step.at ?? 0) : route.distanceM;
+    const toManeuverM = Math.max(0, atM - providerProgress);
+    const arrived = remainingM <= cfg.arriveRadiusM;
     return {
-      progressM,
-      remainingM,
-      remainingDurationS: finite(route.duration) ? Math.max(0, route.duration * ratio) : null,
-      progressFraction: route.distance > 0 ? Math.min(1, progressM / route.distance) : 0,
-      offRoute: offRouteCount >= cfg.offRouteFixes,
-      offRouteCount,
-      arrived: remainingM <= cfg.arriveRadiusM,
-      gpsLost,
-      match: lastMatch,
-      ...extra,
+      alongM: providerProgress, remainingM, remainingS,
+      etaMs: finite(nowMs) ? nowMs + remainingS * 1000 : null,
+      stepIndex: index, toManeuverM, step, nextStep,
+      snapped: lastMatch?.snapped || null,
+      offsetM: lastMatch?.distanceM ?? null,
+      segIndex: lastMatch?.segmentIndex ?? segIndex,
+      routeState: offCount >= cfg.offRouteFixes ? 'off_route' : lastMatch ? 'on_route' : 'uncertain',
+      gps, arrived, reroute: arrived ? null : reroute,
     };
   }
 
-  function update(position, meta = {}) {
-    const accuracy = meta.accuracyM ?? meta.accuracy;
-    const timestamp = finite(meta.timestamp) ? meta.timestamp : Date.now();
-    if (!Array.isArray(position) || position.length < 2 || !position.every(finite))
-      return snapshot({accepted: false, reason: 'invalid-position'});
-    if (finite(accuracy) && accuracy > cfg.maxAccuracyM)
-      return snapshot({accepted: false, reason: 'poor-accuracy'});
-    if (lastAcceptedAt != null && timestamp < lastAcceptedAt)
-      return snapshot({accepted: false, reason: 'stale-fix'});
-
-    const match = matchPosition(route, position, {previousSegmentIndex: segmentIndex});
-    lastAcceptedAt = timestamp;
-    gpsLost = false;
-    lastMatch = match;
-
-    if (match.distanceM > cfg.offRouteM) {
-      offRouteCount++;
-    } else {
-      offRouteCount = 0;
-      // Do not let a noisy fix move the user backwards along the planned route.
-      // Small backward movements are ignored; meaningful forward movement wins.
-      progressM = Math.max(progressM, match.alongM - cfg.backtrackToleranceM);
-      progressM = Math.min(route.distance, progressM);
-      segmentIndex = match.segmentIndex;
+  function update(fix, nowMs = Date.now()) {
+    if (!finite(nowMs)) nowMs = Date.now();
+    if (firstUpdateAt == null) firstUpdateAt = nowMs;
+    if (!fix) {
+      if (lastFixAt == null ? nowMs - firstUpdateAt >= cfg.gpsLostS * 1000
+        : nowMs - lastFixAt >= cfg.gpsLostS * 1000) gps = 'lost';
+      return snapshot(nowMs);
+    }
+    if (!validFix(fix)) return snapshot(nowMs);
+    if (finite(fix.t) && lastFixAt != null && fix.t < lastFixAt) return snapshot(nowMs);
+    if (finite(fix.acc) && fix.acc > cfg.weakAccuracyM) {
+      gps = 'weak';
+      return snapshot(nowMs);
     }
 
-    const canReroute = offRouteCount >= cfg.offRouteFixes &&
-      timestamp - lastRerouteAt >= cfg.rerouteCooldownMs;
-    if (canReroute) lastRerouteAt = timestamp;
-    return snapshot({accepted: true, shouldReroute: canReroute});
+    const match = matchPosition(route, [fix.lat, fix.lon], {previousSegmentIndex: segIndex});
+    gps = 'ok';
+    lastFixAt = finite(fix.t) ? fix.t : nowMs;
+    lastMatch = match;
+    segIndex = match.segmentIndex;
+
+    if (match.distanceM > cfg.offRouteM) {
+      offCount++;
+    } else {
+      offCount = 0;
+      alongM = Math.max(alongM, match.alongM - cfg.backtrackToleranceM);
+      alongM = clamp(alongM, 0, route._measuredM);
+    }
+
+    let reroute = null;
+    if (offCount >= cfg.offRouteFixes) reroute = {reason: 'off_route'};
+    const heading = finite(fix.heading) ? fix.heading : finite(fix.course) ? fix.course : null;
+    const speed = finite(fix.speed) ? fix.speed : 0;
+    if (heading != null && speed >= 2 && match.distanceM <= cfg.offRouteM) {
+      const delta = Math.abs(((heading - match.bearing + 540) % 360) - 180);
+      wrongCount = delta >= cfg.wrongWayAngleDeg ? wrongCount + 1 : 0;
+      if (wrongCount >= cfg.wrongWayFixes && !reroute) reroute = {reason: 'wrong_way'};
+    } else wrongCount = 0;
+
+    return snapshot(nowMs, reroute);
   }
 
-  function markGpsLost() {
-    gpsLost = true;
-    return snapshot({accepted: false, reason: 'gps-lost'});
+  function setRoute(nextRoute) {
+    route = prepareRoute(nextRoute);
+    alongM = 0; segIndex = 0; offCount = 0; wrongCount = 0; lastMatch = null;
   }
 
-  return {
-    update,
-    markGpsLost,
-    snapshot: () => snapshot(),
-    get route() { return route; },
-  };
+  return {update, setRoute, get route() { return route; }};
 }
