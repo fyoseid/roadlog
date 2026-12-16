@@ -258,3 +258,16 @@ body.driving .map-compass{z-index:650}
 
 .build-version{display:none;margin:6px 12px 0;color:var(--mute);font-size:11px;text-align:right;text-shadow:0 1px 2px #fff;background:var(--bg);padding:3px 8px;border-radius:8px;width:max-content;margin-left:auto}
 #results:not(.hide)+.build-version{display:block}
+
+#turnToggle{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:44px;padding:8px 17px;border-top:1px solid #ffffff25;color:#f4f7fc;font-size:14px;font-weight:650;text-align:left}
+#turnToggle[aria-expanded=true] svg{transform:rotate(180deg)}
+#turnPanel{background:#1e314a;max-height:min(34dvh,320px);overflow-y:auto;overscroll-behavior:contain;border-top:1px solid #ffffff25}
+#turnRows{margin:0;padding:0;list-style:none}
+.turn-row{display:grid;grid-template-columns:38px minmax(0,1fr);align-items:center;gap:12px;padding:12px 17px;border-top:1px solid #ffffff18}
+.turn-row svg{width:32px;height:32px}
+.turn-row span{display:block;color:#bdcde0;font-size:12px;font-weight:600}
+.turn-row strong{display:block;color:white;font-size:15px;line-height:1.35;overflow-wrap:anywhere}
+.turn-row.turn-next{background:#2c4567}
+.turn-row.turn-next span{color:#a9ccff}
+.turn-empty{color:#d9e4f2;padding:16px;font-size:14px}
+@media(max-height:480px){#turnPanel{max-height:20dvh}#turnToggle{min-height:40px}}
