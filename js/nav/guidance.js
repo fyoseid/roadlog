@@ -1,6 +1,7 @@
 // Pure turn-by-turn cue scheduler. No speech, DOM, timers, or navigation side effects.
 // The app owns converting cue.step into wording (routing.js) and speaking it.
 const finite = Number.isFinite;
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
 function threshold(value, fallback) {
   return finite(value) && value >= 0 ? value : fallback;
@@ -21,7 +22,21 @@ export function createGuidance(config = {}) {
     announced = new Set();
   }
 
-  function update(navState) {
+  function update(navState, context = {}) {
+    // Longer lead distances at highway speeds; conservative caps keep cues
+    // useful without sending absurdly early announcements.
+    const speedMps = finite(context.speedMps) && context.speedMps > 0
+      ? context.speedMps : 0;
+    const dynamic = context.adaptive === false ? null : {
+      advanceM: clamp(speedMps * 35, 400, 1400),
+      prepareM: clamp(speedMps * 12, 150, 500),
+      nowM: clamp(speedMps * 2.5, 35, 100),
+    };
+    const active = dynamic
+      ? {advanceM: Math.max(dynamic.advanceM, dynamic.prepareM, dynamic.nowM),
+         prepareM: Math.max(dynamic.prepareM, dynamic.nowM),
+         nowM: dynamic.nowM}
+      : {advanceM, prepareM, nowM};
     const step = navState?.step || null;
     const stepIndex = Number.isInteger(navState?.stepIndex) ? navState.stepIndex : -1;
     const distanceM = finite(navState?.toManeuverM)
@@ -35,10 +50,10 @@ export function createGuidance(config = {}) {
 
     let phase = 'unavailable';
     if (step && distanceM != null) {
-      if (step.type === 'arrive') phase = distanceM <= nowM ? 'imminent' : 'approach';
-      else if (distanceM <= nowM) phase = 'imminent';
-      else if (distanceM <= prepareM) phase = 'prepare';
-      else if (distanceM <= advanceM) phase = 'advance';
+      if (step.type === 'arrive') phase = distanceM <= active.nowM ? 'imminent' : 'approach';
+      else if (distanceM <= active.nowM) phase = 'imminent';
+      else if (distanceM <= active.prepareM) phase = 'prepare';
+      else if (distanceM <= active.advanceM) phase = 'advance';
       else phase = 'distant';
     }
 
@@ -46,25 +61,25 @@ export function createGuidance(config = {}) {
     const reliable = navState?.gps === 'ok' &&
       (navState?.routeState == null || navState.routeState === 'on_route');
     if (!step || distanceM == null || !reliable || step.type === 'depart') {
-      return {stepIndex, step, distanceM, phase, cue: null};
+      return {stepIndex, step, distanceM, phase, thresholds: active, cue: null};
     }
 
     const reached = step.type === 'arrive'
-      ? (distanceM <= nowM && !announced.has('arrive') ? ['arrive'] : [])
+      ? (distanceM <= active.nowM && !announced.has('arrive') ? ['arrive'] : [])
       : [
-          ...(distanceM <= advanceM && !announced.has('advance') ? ['advance'] : []),
-          ...(distanceM <= prepareM && !announced.has('prepare') ? ['prepare'] : []),
-          ...(distanceM <= nowM && !announced.has('now') ? ['now'] : []),
+          ...(distanceM <= active.advanceM && !announced.has('advance') ? ['advance'] : []),
+          ...(distanceM <= active.prepareM && !announced.has('prepare') ? ['prepare'] : []),
+          ...(distanceM <= active.nowM && !announced.has('now') ? ['now'] : []),
         ];
 
-    if (!reached.length) return {stepIndex, step, distanceM, phase, cue: null};
+    if (!reached.length) return {stepIndex, step, distanceM, phase, thresholds: active, cue: null};
 
     // If a GPS update skips multiple thresholds, emit only the most urgent cue
     // and mark earlier thresholds consumed so stale announcements are not queued.
     for (const stage of reached) announced.add(stage);
     const stage = reached[reached.length - 1];
     return {
-      stepIndex, step, distanceM, phase,
+      stepIndex, step, distanceM, phase, thresholds: active,
       cue: {id: `${key}:${stage}`, stepIndex, stage, step, distanceM},
     };
   }
