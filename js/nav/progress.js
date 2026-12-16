@@ -11,17 +11,29 @@ function prepareRoute(route) {
   const geometry = route?.geometry || route?.coords;
   if (!Array.isArray(geometry) || geometry.length < 2)
     throw new TypeError('route must contain at least two geometry points');
+  if (!geometry.every(point => Array.isArray(point) && point.length >= 2 &&
+      finite(point[0]) && finite(point[1]) && Math.abs(point[0]) <= 90 && Math.abs(point[1]) <= 180))
+    throw new TypeError('route contains an invalid coordinate');
+
   const measuredCum = cumulative(geometry);
-  const cumM = Array.isArray(route.cumM) && route.cumM.length === geometry.length
-    ? route.cumM.slice() : Array.isArray(route.cum) && route.cum.length === geometry.length
-      ? route.cum.slice() : measuredCum;
   const measuredM = measuredCum[measuredCum.length - 1];
+  const suppliedCum = Array.isArray(route.cumM) ? route.cumM : route.cum;
+  const validCum = Array.isArray(suppliedCum) && suppliedCum.length === geometry.length &&
+    suppliedCum.every(finite) && suppliedCum[0] === 0 &&
+    suppliedCum.every((value, i) => i === 0 || value >= suppliedCum[i - 1]) &&
+    Math.abs(suppliedCum[suppliedCum.length - 1] - measuredM) <= Math.max(5, measuredM * 0.01);
+  const cumM = validCum ? suppliedCum.slice() : measuredCum;
   const distanceM = finite(route.distanceM) && route.distanceM > 0 ? route.distanceM
     : finite(route.distance) && route.distance > 0 ? route.distance : measuredM;
-  const durationS = finite(route.durationS) ? route.durationS : finite(route.duration) ? route.duration : 0;
-  const steps = (Array.isArray(route.steps) ? route.steps : []).map((step, order) => ({...step, _order: order}))
-    .sort((a, b) => (a.atM ?? a.at ?? 0) - (b.atM ?? b.at ?? 0) || a._order - b._order)
-    .map(({_order, ...step}, index) => ({...step, index}));
+  const rawDurationS = finite(route.durationS) ? route.durationS : route.duration;
+  const durationS = finite(rawDurationS) && rawDurationS >= 0 ? rawDurationS : 0;
+  const steps = (Array.isArray(route.steps) ? route.steps : [])
+    .map((step, order) => {
+      const rawAtM = finite(step.atM) ? step.atM : finite(step.at) ? step.at : 0;
+      return {...step, _order: order, _atM: clamp(rawAtM, 0, measuredM)};
+    })
+    .sort((a, b) => a._atM - b._atM || a._order - b._order)
+    .map(({_order, _atM, ...step}, index) => ({...step, index, atM: _atM}));
   return {...route, geometry, coords: geometry, cumM, cum: cumM, distanceM, distance: distanceM,
     durationS, duration: durationS, steps, _measuredM: measuredM};
 }
