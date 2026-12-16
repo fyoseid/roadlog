@@ -67,6 +67,7 @@ async function getJson(url, opts = {}) {
 }
 async function getJsonOnce(url, {signal, method = 'GET', body, timeout = SERVICES.timeoutMs} = {}) {
   const ctl = new AbortController();
+  if (signal?.aborted) ctl.abort();
   const onAbort = () => ctl.abort();
   signal?.addEventListener('abort', onAbort);
   const t = setTimeout(() => ctl.abort(), timeout);
@@ -101,7 +102,7 @@ function fromOsm(e, center) {
   return {
     id: 'osm:' + e.type + e.id, name, brand: t.brand || '', lat, lon,
     category: human(t.cuisine && /restaurant|fast_food/.test(kind) ? kind : kind) + (t.cuisine && /restaurant|fast_food|cafe/.test(kind) ? ' · ' + human(t.cuisine.split(';')[0]) : ''),
-    address: [street, city].filter(Boolean).join(', '), hours: parseHours(t.opening_hours), hoursRaw: t.opening_hours || '',
+    address: [street, city, t['addr:postcode']].filter(Boolean).join(', '), hasStreet: !!street, hours: parseHours(t.opening_hours), hoursRaw: t.opening_hours || '',
     distM: hav([center[0], center[1]], [lat, lon]), source: 'osm', poi: true,
   };
 }
@@ -117,7 +118,7 @@ function fromPhoton(f, center) {
   return {
     id: `photon:${p.osm_type}${p.osm_id}`, name, lat, lon,
     category: business ? human(p.osm_value) : p.osm_key === 'highway' ? 'Street' : place ? human(p.osm_value || type) : human(type),
-    address: [p.name ? street : '', ...locality, p.countrycode && p.countrycode !== 'US' ? p.country : ''].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i && x !== name).join(', '),
+    hasStreet: !!street, address: [street, ...locality, p.countrycode && p.countrycode !== 'US' ? p.country : ''].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i && x !== name).join(', '),
     distM: hav([center[0], center[1]], [lat, lon]), source: 'photon', place, poi: !!business,
   };
 }
@@ -162,28 +163,43 @@ export function nameQuery(n, c, R) {
 }
 const isPoi = t => t && (t.amenity || t.shop || t.tourism || t.leisure || t.office || t.healthcare || t.craft || t.brand);
 
-export async function searchCategory(cat, center, R, signal) {
+export async function searchCategory(cat, center, R, signal, explicit = true) {
   try {
     const js = await overpass(categoryQuery(cat, center, R), signal);
     return js.elements.map(e => fromOsm(e, center)).filter(Boolean).sort((a, b) => a.distM - b.distM);
   } catch (e) {
-    if (signal?.aborted || !cat.nominatim) throw e;
+    if (signal?.aborted || !cat.nominatim || !explicit) throw e;
     return searchCategoryNominatim(cat, center, R, signal); // backup when Overpass servers are down
   }
 }
 // OpenStreetMap's own search understands phrases like "gas station" inside a box.
 // Its policy allows about one request a second, so it's only used for explicit category searches.
-let lastNominatim = 0;
+let nominatimQueue = Promise.resolve();
+function nominatim(url, signal) {
+  const next = nominatimQueue.then(async () => {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    try { return await getJsonOnce(url, {signal}); }
+    finally { await new Promise(r => setTimeout(r,1100)); }
+  });
+  // Release the queue after a success OR failure, with the delay included.
+  nominatimQueue = next.catch(()=>{});
+  return next;
+}
+export async function searchAddressFallback(q, center, signal) {
+  const data = await nominatim(`${SERVICES.geocoderFallback}?format=jsonv2&addressdetails=1&limit=10&q=${encodeURIComponent(q)}`,signal);
+  return data.map(x => {
+    const a=x.address || {}, lat=+x.lat, lon=+x.lon, street=[a.house_number,a.road].filter(Boolean).join(' ');
+    return {id:`osm:${x.osm_type}${x.osm_id}`,name:x.name || street || x.display_name?.split(',')[0] || 'Address',lat,lon,address:x.display_name || [street,a.city||a.town,a.state,a.postcode].filter(Boolean).join(', '),hasStreet:!!street,category:'Address',distM:hav(center,[lat,lon]),source:'nominatim'};
+  }).filter(x => Number.isFinite(x.lat)&&Number.isFinite(x.lon));
+}
 export async function searchCategoryNominatim(cat, center, R, signal) {
   const dLat = R / 111000, dLon = R / (111000 * Math.cos(center[0] * Math.PI / 180));
   const box = [center[1] - dLon, center[0] + dLat, center[1] + dLon, center[0] - dLat].map(v => v.toFixed(5)).join(',');
-  const wait = lastNominatim + 1100 - Date.now(); if (wait > 0) await new Promise(r => setTimeout(r, wait)); // its policy: about 1 request a second
-  lastNominatim = Date.now();
-  const js = await getJson(`${SERVICES.geocoderFallback}?format=jsonv2&limit=40&bounded=1&addressdetails=1&extratags=1&viewbox=${box}&q=${encodeURIComponent(cat.nominatim)}`, {signal});
+  const js = await nominatim(`${SERVICES.geocoderFallback}?format=jsonv2&limit=40&bounded=1&addressdetails=1&extratags=1&viewbox=${box}&q=${encodeURIComponent(cat.nominatim)}`, signal);
   return js.map(x => {
     const a = x.address || {}, lat = +x.lat, lon = +x.lon;
     return {id: `osm:${x.osm_type}${x.osm_id}`, name: x.name || human(x.type), lat, lon, category: human(x.type),
-      address: [[a.house_number, a.road].filter(Boolean).join(' '), a.city || a.town || a.village || a.suburb, a.state].filter(Boolean).join(', '),
+      hasStreet: !!a.road, address: [[a.house_number, a.road].filter(Boolean).join(' '), a.city || a.town || a.village || a.suburb, a.state].filter(Boolean).join(', '),
       hours: parseHours(x.extratags?.opening_hours), distM: hav(center, [lat, lon]), source: 'nominatim', poi: true};
   }).filter(r => hav(center, [r.lat, r.lon]) <= R * 1.05).sort((a, b) => a.distM - b.distM);
 }
@@ -201,9 +217,15 @@ export async function searchPhoton(q, center, {bboxKm, signal, limit = 12} = {})
   const js = await getJson(url, {signal});
   return (js.features || []).map(f => fromPhoton(f, center));
 }
-export async function reverse(p, signal) {
-  const js = await getJson(`${SERVICES.geocoder.replace('/api/', '/reverse')}?lat=${p.lat}&lon=${p.lon}&lang=en`, {signal});
-  const f = js.features?.[0]; if (!f) return '';
-  const pr = f.properties || {};
-  return [[pr.housenumber, pr.street].filter(Boolean).join(' '), pr.city || pr.town || pr.village || pr.county, pr.state].filter(Boolean).join(', ');
+export async function reverse(p, signal, explicit = false) {
+  try {
+    const js = await getJson(`${SERVICES.geocoder.replace('/api/', '/reverse')}?lat=${p.lat}&lon=${p.lon}&lang=en`, {signal});
+    const pr = js.features?.[0]?.properties || {};
+    const street=[pr.housenumber,pr.street].filter(Boolean).join(' ');
+    if (street) return [street,pr.city||pr.town||pr.village||pr.district,pr.state,pr.postcode].filter(Boolean).join(', ');
+    if (!explicit) return '';
+  } catch(e) { if (signal?.aborted || !explicit) throw e; }
+  const j=await nominatim(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&lat=${p.lat}&lon=${p.lon}`,signal);
+  const a=j.address||{};
+  return a.road ? [[a.house_number,a.road].filter(Boolean).join(' '),a.city||a.town||a.village||a.suburb,a.state,a.postcode].filter(Boolean).join(', ') : '';
 }

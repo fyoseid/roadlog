@@ -79,7 +79,13 @@ export function matchPosition(route, position, options = {}) {
   const window = Number.isInteger(options.localWindow) ? Math.max(1, options.localWindow) : 40;
   if (Number.isInteger(last) && last >= 0 && last < geometry.length - 1) {
     const local = scan(Math.max(0, last - window), Math.min(geometry.length - 1, last + window + 1));
-    if (local && local.distanceM <= (options.localMaxDistanceM ?? 100)) return local;
+    // A clipped search at the edge of a densely sampled window can return
+    // an old point despite a closer segment outside it. Keep the local fast
+    // path only when the match is close and cannot point beyond its boundary.
+    const from = Math.max(0, last - window), to = Math.min(geometry.length - 1, last + window + 1);
+    const edge = (from > 0 && local?.segmentIndex === from) ||
+      (to < geometry.length - 1 && local?.segmentIndex === to - 1);
+    if (local && !edge && local.distanceM <= (options.localMaxDistanceM ?? 15)) return local;
   }
   return scan(0, geometry.length - 1);
 }

@@ -22,8 +22,11 @@ export function createSim(route, onFix, x = 4) {
   }
   function tick() {
     for (let i = 0; i < sim.x && sim.d < total; i++) step();
+    // A stationary confirmation at the end is a NEW sample, not a duplicate.
+    if (sim.d >= total && sim.v === 0) sim.t += 1000;
     const p = pointAt(route, sim.d);
-    onFix({lat: p[0], lon: p[1], acc: 5, speed: sim.v, t: sim.t, sim: true});
+    onFix({lat: p[0], lon: p[1], acc: 5, speed: sim.d >= total ? 0 : sim.v, t: sim.t, sim: true});
+    if (sim.d >= total) sim.v = 0;
   }
   sim.start = () => { onFix({...(() => { const p = pointAt(route, 0); return {lat: p[0], lon: p[1]}; })(), acc: 5, speed: 0, t: sim.t, sim: true}); sim.timer = setInterval(tick, 1000); };
   sim.stop = () => { clearInterval(sim.timer); sim.timer = null; };
