@@ -19,7 +19,9 @@ function prepareRoute(route) {
   const distanceM = finite(route.distanceM) && route.distanceM > 0 ? route.distanceM
     : finite(route.distance) && route.distance > 0 ? route.distance : measuredM;
   const durationS = finite(route.durationS) ? route.durationS : finite(route.duration) ? route.duration : 0;
-  const steps = Array.isArray(route.steps) ? route.steps : [];
+  const steps = (Array.isArray(route.steps) ? route.steps : []).map((step, order) => ({...step, _order: order}))
+    .sort((a, b) => (a.atM ?? a.at ?? 0) - (b.atM ?? b.at ?? 0) || a._order - b._order)
+    .map(({_order, ...step}, index) => ({...step, index}));
   return {...route, geometry, coords: geometry, cumM, cum: cumM, distanceM, distance: distanceM,
     durationS, duration: durationS, steps, _measuredM: measuredM};
 }
@@ -34,10 +36,9 @@ export function createNavigator(inputRoute, config = {}) {
     weakAccuracyM: finite(config.weakAccuracyM) ? config.weakAccuracyM : 50,
     wrongWayAngleDeg: finite(config.wrongWayAngleDeg) ? config.wrongWayAngleDeg : 135,
     wrongWayFixes: Number.isInteger(config.wrongWayFixes) ? Math.max(1, config.wrongWayFixes) : 2,
-    backtrackToleranceM: finite(config.backtrackToleranceM) ? config.backtrackToleranceM : 12,
   };
   let alongM = 0, segIndex = 0, offCount = 0, wrongCount = 0;
-  let lastFixAt = null, firstUpdateAt = null, lastMatch = null, gps = 'lost';
+  let lastFixAt = null, firstUpdateAt = null, lastMatch = null, gps = 'weak';
 
   function stepIndexAt(distance) {
     const future = route.steps.findIndex((item, i) => i > 0 && (item.atM ?? item.at ?? 0) > distance + 8);
@@ -78,6 +79,8 @@ export function createNavigator(inputRoute, config = {}) {
     }
     if (!validFix(fix)) return snapshot(nowMs);
     if (finite(fix.t) && lastFixAt != null && fix.t < lastFixAt) return snapshot(nowMs);
+    // Any fresh, valid fix keeps the GPS watchdog alive, even when its accuracy is weak.
+    lastFixAt = finite(fix.t) ? fix.t : nowMs;
     if (!finite(fix.acc) || fix.acc > cfg.weakAccuracyM) {
       gps = 'weak';
       return snapshot(nowMs);
@@ -85,7 +88,6 @@ export function createNavigator(inputRoute, config = {}) {
 
     const match = matchPosition(route, [fix.lat, fix.lon], {previousSegmentIndex: segIndex});
     gps = 'ok';
-    lastFixAt = finite(fix.t) ? fix.t : nowMs;
     lastMatch = match;
     segIndex = match.segmentIndex;
 
@@ -93,7 +95,8 @@ export function createNavigator(inputRoute, config = {}) {
       offCount++;
     } else {
       offCount = 0;
-      alongM = Math.max(alongM, match.alongM - cfg.backtrackToleranceM);
+      // Keep progress monotonic without subtracting a fixed offset from the matched car position.
+      alongM = Math.max(alongM, match.alongM);
       alongM = clamp(alongM, 0, route._measuredM);
     }
 

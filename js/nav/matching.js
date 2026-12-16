@@ -38,15 +38,22 @@ function project(point, a, b, segmentIndex, cumM) {
 export function matchPosition(route, position, options = {}) {
   if (!validPoint(position)) throw new TypeError('position must be a valid [lat, lon] pair');
   const {geometry, cumM} = routeGeometry(route);
+  const last = options.previousSegmentIndex;
   const scan = (from, to) => {
     let best = null;
     for (let i = from; i < to; i++) {
       const candidate = project(position, geometry[i], geometry[i + 1], i, cumM);
-      if (!best || candidate.distanceM < best.distanceM) best = candidate;
+      const closer = !best || candidate.distanceM < best.distanceM - 0.01;
+      const tiedButMoreContinuous = best && Math.abs(candidate.distanceM - best.distanceM) <= 0.01 &&
+        (options.preferForward
+          ? i > best.segmentIndex
+          : Number.isInteger(last) &&
+            (Math.abs(i - last) < Math.abs(best.segmentIndex - last) ||
+              (Math.abs(i - last) === Math.abs(best.segmentIndex - last) && i > best.segmentIndex)));
+      if (closer || tiedButMoreContinuous) best = candidate;
     }
     return best;
   };
-  const last = options.previousSegmentIndex;
   const window = Number.isInteger(options.localWindow) ? Math.max(1, options.localWindow) : 40;
   if (Number.isInteger(last) && last >= 0 && last < geometry.length - 1) {
     const local = scan(Math.max(0, last - window), Math.min(geometry.length - 1, last + window + 1));

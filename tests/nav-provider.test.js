@@ -37,3 +37,37 @@ test('maps no-route response to the documented error code',async()=>{
  try{await assert.rejects(provider.route({origin:[38,-94],destination:[38.002,-94]}),e=>e.code==='no_route');}
  finally{globalThis.fetch=original;}
 });
+
+test('keeps maneuver positions in route traversal order on a double-back geometry',async()=>{
+ const original=globalThis.fetch;
+ const doubled={distance:500,duration:100,geometry:{coordinates:[[-94,38],[-94.001,38],[-94,38]]},
+  legs:[{steps:[
+   {distance:100,duration:20,maneuver:{type:'depart',location:[-94,38]}},
+   {distance:200,duration:40,maneuver:{type:'turn',location:[-94.001,38]}},
+   {distance:200,duration:40,maneuver:{type:'turn',location:[-94,38]}}
+  ]}]};
+ globalThis.fetch=async()=>({ok:true,json:async()=>({code:'Ok',routes:[doubled]})});
+ try{const set=await provider.route({origin:[38,-94],destination:[38,-94],alternatives:false});const ats=set.routes[0].steps.map(s=>s.atM);assert.ok(ats.every((v,i)=>i===0||v>=ats[i-1]));assert.ok(ats[2]>ats[1]);}
+ finally{globalThis.fetch=original;}
+});
+test('maps unrecognized maneuver types to a supported contract type',async()=>{
+ const original=globalThis.fetch;
+ const unknown={...rawRoute,legs:[{steps:[{distance:1,duration:1,maneuver:{type:'use lane',location:[-94,38]}}]}]};
+ globalThis.fetch=async()=>({ok:true,json:async()=>({code:'Ok',routes:[unknown]})});
+ try{const set=await provider.route({origin:[38,-94],destination:[38.002,-94],alternatives:false});assert.equal(set.routes[0].steps[0].type,'continue');assert.equal(set.routes[0].steps[0].providerType,'use lane');}
+ finally{globalThis.fetch=original;}
+});
+test('uses a safe iterative bounds fallback for long geometries',async()=>{
+ const original=globalThis.fetch;
+ const points=Array.from({length:150000},(_,i)=>[-94+i*1e-8,38+i*1e-8]);
+ const long={distance:1,duration:1,geometry:{coordinates:points},legs:[]};
+ globalThis.fetch=async()=>({ok:true,json:async()=>({code:'Ok',routes:[long]})});
+ try{const set=await provider.route({origin:[38,-94],destination:[39,-93],alternatives:false});assert.ok(set.routes[0].bounds[0][0]<=set.routes[0].bounds[1][0]);}
+ finally{globalThis.fetch=original;}
+});
+test('classifies invalid OSRM request responses as bad_response',async()=>{
+ const original=globalThis.fetch;
+ globalThis.fetch=async()=>({ok:false,status:400,json:async()=>({code:'InvalidQuery',message:'Invalid query'})});
+ try{await assert.rejects(provider.route({origin:[38,-94],destination:[38.002,-94]}),e=>e.code==='bad_response');}
+ finally{globalThis.fetch=original;}
+});

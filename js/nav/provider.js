@@ -4,10 +4,13 @@ import {cumulative} from '../geo.js';
 import {matchPosition} from './matching.js';
 
 const TYPE_MAP = {
-  'new name': 'continue', 'on ramp': 'on_ramp', 'off ramp': 'off_ramp',
+  'new name': 'continue', 'use lane': 'continue', notification: 'continue',
+  'on ramp': 'on_ramp', 'off ramp': 'off_ramp',
   'end of road': 'end_of_road', 'exit roundabout': 'exit_roundabout',
   rotary: 'roundabout', 'exit rotary': 'exit_roundabout',
 };
+const STEP_TYPES = new Set(['depart','turn','continue','merge','on_ramp','off_ramp','fork',
+  'roundabout','exit_roundabout','end_of_road','arrive']);
 const MODIFIERS = new Set(['left','slight left','sharp left','right','slight right','sharp right','straight','uturn']);
 const validPoint = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) &&
   Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180;
@@ -29,32 +32,42 @@ function convertRoute(raw, index) {
   const cumM = cumulative(geometry);
   const route = {geometry, coords: geometry, cumM, cum: cumM};
   const steps = [];
+  let previousStepSegment = 0, previousStepAtM = 0;
   for (const leg of raw.legs || []) for (const s of leg.steps || []) {
     const m = s.maneuver || {};
     const location = Array.isArray(m.location) ? [m.location[1], m.location[0]] : null;
     if (!validPoint(location)) continue;
-    const projected = matchPosition(route, location);
+    const projected = matchPosition(route, location, {previousSegmentIndex: previousStepSegment, localWindow: 80, preferForward: true});
+    previousStepSegment = projected.segmentIndex;
+    const atM = Math.max(previousStepAtM, projected.alongM);
+    previousStepAtM = atM;
     const rawType = m.type || 'continue', rawModifier = m.modifier || null;
+    const normalizedType = TYPE_MAP[rawType] || rawType.replaceAll(' ', '_');
     steps.push({
       index: steps.length,
-      type: TYPE_MAP[rawType] || rawType.replaceAll(' ', '_'),
+      type: STEP_TYPES.has(normalizedType) ? normalizedType : 'continue',
+      providerType: rawType,
       modifier: MODIFIERS.has(rawModifier) ? rawModifier.replaceAll(' ', '_') : null,
-      location, atM: projected.alongM,
+      location, atM,
       distanceM: Number(s.distance) || 0, durationS: Number(s.duration) || 0,
       name: s.name || '', ref: s.ref || '', destinations: s.destinations || '',
       exits: s.exits || '', roundaboutExit: Number.isFinite(m.exit) ? m.exit : null,
       bearingAfter: Number.isFinite(m.bearing_after) ? m.bearing_after : null,
       // Temporary compatibility aliases for the existing app and voice helpers.
-      at: projected.alongM, dist: Number(s.distance) || 0, dur: Number(s.duration) || 0,
+      at: atM, dist: Number(s.distance) || 0, dur: Number(s.duration) || 0,
       mod: rawModifier, exit: m.exit, bearing: m.bearing_after,
       dest: s.destinations || '', said: {},
     });
   }
   const b = raw.bounds;
-  const bounds = Array.isArray(b) && b.length === 4 ? [[b[1], b[0]], [b[3], b[2]]] : [
-    [Math.min(...geometry.map(p => p[0])), Math.min(...geometry.map(p => p[1]))],
-    [Math.max(...geometry.map(p => p[0])), Math.max(...geometry.map(p => p[1]))],
-  ];
+  let south = Infinity, west = Infinity, north = -Infinity, east = -Infinity;
+  for (const [lat, lon] of geometry) {
+    south = Math.min(south, lat); west = Math.min(west, lon);
+    north = Math.max(north, lat); east = Math.max(east, lon);
+  }
+  const bounds = Array.isArray(b) && b.length === 4 &&
+    b.every(Number.isFinite) && b[1] <= b[3] && b[0] <= b[2]
+    ? [[b[1], b[0]], [b[3], b[2]]] : [[south, west], [north, east]];
   const summary = (raw.legs || []).map(l => l.summary).filter(Boolean).join(', ');
   return {
     id: 'r' + index, provider: 'osrm', trafficAware: false,
@@ -89,13 +102,20 @@ export async function route({origin, destination, alternatives = true, heading, 
       if (timedOut) throw fail('timeout', 'Routing request timed out', e);
       throw fail('network', 'Could not reach the routing service', e);
     }
-    if (!response.ok) throw fail('network', `Routing service returned HTTP ${response.status}`);
-    let data;
+    let data = null;
     try { data = await response.json(); }
-    catch (e) { throw fail('bad_response', 'Routing service returned invalid JSON', e); }
-    if (data.code === 'NoRoute') throw fail('no_route', 'No driving route was found');
-    if (data.code !== 'Ok' || !Array.isArray(data.routes) || !data.routes.length)
-      throw fail('bad_response', data.message || 'Routing service returned no valid routes');
+    catch (e) {
+      if (!response.ok) throw fail(response.status >= 500 ? 'network' : 'bad_response',
+        `Routing service returned HTTP ${response.status}`, e);
+      throw fail('bad_response', 'Routing service returned invalid JSON', e);
+    }
+    if (data?.code === 'NoRoute' || data?.code === 'NoSegment')
+      throw fail('no_route', data.message || 'No driving route was found');
+    if (!response.ok)
+      throw fail(response.status >= 500 ? 'network' : 'bad_response',
+        data?.message || `Routing service returned HTTP ${response.status}`);
+    if (data?.code !== 'Ok' || !Array.isArray(data.routes) || !data.routes.length)
+      throw fail('bad_response', data?.message || 'Routing service returned no valid routes');
     const routes = data.routes.slice(0, alternatives ? maxRoutes : 1).map(convertRoute);
     return {routes, origin: origin.slice(), destination: destination.slice(), requestedAt: Date.now()};
   } finally {
