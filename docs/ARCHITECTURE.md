@@ -138,4 +138,7 @@ watchdog tick (no fix) ─► navigator.update(null) ─► speech.js with fresh
 - **Wording** stays in `routing.js`: `stepText()`, `spokenDist()`, and `cueText()` for cue stages (advance/prepare: "In 900 feet, turn right…", now: the instruction, arrive: "<destination> is on the right").
 - **No stale speech.** Speech is never queued: each cue replaces whatever is playing. Speech is cut when guidance becomes unreliable (weak/lost GPS, checking or off route), on reroute, and when the drive ends.
 - **HUD.** The banner shows the countdown and the following maneuver only when guidance is reliable. Otherwise it turns grey and says "GPS lost", "Weak GPS", "Checking…" or "Off route".
+- **Start prompt.** "Head west on…" is spoken as a protected utterance (`voice.js`): a turn cue due in the first seconds waits and plays right after it. Only the newest waiting cue is kept, and it is dropped if older than 4 s.
+- **Cue distances** use the fix's own GPS speed, falling back to the trip's filtered speed.
+- **Arrival, both layers.** The navigator reports `arrived` only on a fresh good fix within 35 m (remaining distance and straight-line to the route end). The app ends the trip after two such fixes in a row that are also within 75 m of the route end or 35 m of the pin. In practice that is "navigator says arrived twice in a row".
 - **Unchanged from Phase 1:** arrival confirmation (the guidance "arrive" cue never ends a trip), reroute gate, GPS watchdog.

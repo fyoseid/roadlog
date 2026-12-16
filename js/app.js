@@ -276,7 +276,7 @@ async function startDrive(demo) {
   show('top', false); show('fabs', false); show('banner', true); show('navbar', true); show('mute', true); renderMute();
   follow = true; show('recenter', false);
   mv.setNavMode(true);
-  voice.say(routing.stepText(route.steps[0], dest.name));   // before the first fix, so an urgent first cue can follow it
+  voice.say(routing.stepText(route.steps[0], dest.name), {protect: true});   // the first turn cue waits for it to finish
   if (demo) { show('simbar', true); setSimButtons(4); sim.start(); }
   else {
     // use the last real position only if it is recent; never invent one
@@ -332,7 +332,8 @@ function onDriveFix(fix) {
   if (drive.arriveHits >= 2) return arrive();
   if (st.reroute) maybeReroute(p, Number.isFinite(fix.heading) ? fix.heading : live.heading);
   // Turn-by-turn: the guidance engine schedules cues; speech.js speaks them now or drops them.
-  const speedMps = st.gps === 'ok' && Number.isFinite(live.currentMs) ? live.currentMs : undefined;
+  // adaptive cue distances: the fix's own speed (no smoothing lag), else the trip's filtered speed
+  const speedMps = st.gps !== 'ok' ? undefined : Number.isFinite(fix.speed) && fix.speed >= 0 ? fix.speed : Number.isFinite(live.currentMs) ? live.currentMs : undefined;
   const {model} = drive.guide.update(st, {speedMps, destName: dest.name});
   drive.model = model;
   ui.hud(hudEl, {model, live, demo: drive.demo, simX: drive.sim?.x || 1, hist: drive.hist, destName: dest.name});

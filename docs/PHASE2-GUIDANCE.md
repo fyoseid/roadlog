@@ -1,6 +1,6 @@
 # Phase 2: Turn-by-turn guidance module
 
-Status: Phase 2 engine and app integration are present on `integration/phase2-complete` (based on Claude's `e412f7e` app commit). The independent audit's departure-prompt interruption remains a sign-off blocker; this is not a release approval.
+Status: Phase 2 engine and app integration are released on `main` (Dec 16, approved by the product owner). The audit's departure-prompt blocker is fixed: `js/voice.js` protects the start prompt, and the first turn cue plays right after it (`tests/voice.test.js`).
 
 ## Ownership boundary
 
@@ -70,7 +70,7 @@ The app should speak the returned cue immediately or discard it; do not queue a 
 
 ## Integration status and remaining scope
 
-The app calls the guidance scheduler and instruction model through Claude's `js/speech.js` integration. The app owns speech wording, interruption/cancellation, HUD rendering, reroute lifecycle, and trip completion. The integration branch includes Claude's latest speech ownership adjustment at `e412f7e`; however, the audit's immediate-GPS-start scenario still needs explicit reproduction and sign-off before Phase 2 can be called complete.
+The app calls the guidance scheduler and instruction model through Claude's `js/speech.js` integration. The app owns speech wording, interruption/cancellation, HUD rendering, reroute lifecycle, and trip completion. The app passes `fix.speed` (finite, non-negative) as `speedMps`, falling back to the trip's filtered speed. The immediate-GPS-start scenario is covered by `tests/voice.test.js`, `tests/speech.test.js` and the browser checks.
 
 Still outside the current Phase 2 completion claim:
 - Native/background audio and iOS voice reliability.

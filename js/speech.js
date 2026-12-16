@@ -14,7 +14,7 @@ export function createSpokenGuidance({voice, config, guidance = createGuidance(c
     update(navState, {speedMps, destName, fresh = true} = {}) {
       const g = fresh ? guidance.update(navState, {speedMps}) : null;
       const model = buildInstructionModel(navState, g);
-      if (!model.reliable && cueOut) { voice.stop(); cueOut = false; }   // cut off a cue that is no longer trustworthy
+      if (!model.reliable && cueOut) { (voice.drop || voice.stop).call(voice); cueOut = false; }   // cut off a cue that is no longer trustworthy
 
       let said = null;
       if (g?.cue && model.reliable && model.current?.cueStage) { said = cueText(g.cue, destName); voice.say(said); cueOut = true; }
