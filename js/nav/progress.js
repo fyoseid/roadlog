@@ -38,7 +38,8 @@ export function createNavigator(inputRoute, config = {}) {
     wrongWayFixes: Number.isInteger(config.wrongWayFixes) ? Math.max(1, config.wrongWayFixes) : 2,
   };
   let alongM = 0, segIndex = 0, offCount = 0, wrongCount = 0;
-  let lastFixAt = null, firstUpdateAt = null, lastMatch = null, gps = 'weak';
+  let lastFixAt = null, firstUpdateAt = null, lastProgressAt = null, lastMatch = null, gps = 'weak';
+  let rejectedJump = false;
 
   function stepIndexAt(distance) {
     const future = route.steps.findIndex((item, i) => i > 0 && (item.atM ?? item.at ?? 0) > distance + 8);
@@ -64,12 +65,13 @@ export function createNavigator(inputRoute, config = {}) {
       snapped: lastMatch?.snapped || null,
       offsetM: lastMatch?.distanceM ?? null,
       segIndex: lastMatch?.segmentIndex ?? segIndex,
-      routeState: offCount >= cfg.offRouteFixes ? 'off_route' : offCount > 0 || !lastMatch ? 'uncertain' : 'on_route',
+      routeState: offCount >= cfg.offRouteFixes ? 'off_route' : offCount > 0 || !lastMatch || rejectedJump ? 'uncertain' : 'on_route',
       gps, arrived, reroute: arrived ? null : reroute,
     };
   }
 
   function update(fix, nowMs = Date.now()) {
+    rejectedJump = false;
     if (!finite(nowMs)) nowMs = Date.now();
     if (firstUpdateAt == null) firstUpdateAt = nowMs;
     if (!fix) {
@@ -88,6 +90,22 @@ export function createNavigator(inputRoute, config = {}) {
 
     const match = matchPosition(route, [fix.lat, fix.lon], {previousSegmentIndex: segIndex});
     gps = 'ok';
+
+    // Reject physically implausible forward jumps before they can move the
+    // monotonic route cursor to the destination. This is a navigation guard,
+    // separate from trip-statistics filtering in tracker.js.
+    const fixAt = finite(fix.t) ? fix.t : nowMs;
+    if (lastProgressAt != null) {
+      const elapsedS = Math.max(0, (fixAt - lastProgressAt) / 1000);
+      const reportedSpeed = finite(fix.speed) && fix.speed >= 0 ? fix.speed : 0;
+      const plausibleSpeed = Math.max(80, reportedSpeed * 2 + 20);
+      const maxAdvanceM = plausibleSpeed * Math.max(elapsedS, 0.25) + 30;
+      if (match.alongM - alongM > maxAdvanceM) {
+        rejectedJump = true;
+        return snapshot(nowMs);
+      }
+    }
+
     lastMatch = match;
     segIndex = match.segmentIndex;
 
@@ -98,6 +116,7 @@ export function createNavigator(inputRoute, config = {}) {
       // Keep progress monotonic without subtracting a fixed offset from the matched car position.
       alongM = Math.max(alongM, match.alongM);
       alongM = clamp(alongM, 0, route._measuredM);
+      lastProgressAt = fixAt;
     }
 
     let reroute = null;
@@ -115,7 +134,7 @@ export function createNavigator(inputRoute, config = {}) {
 
   function setRoute(nextRoute) {
     route = prepareRoute(nextRoute);
-    alongM = 0; segIndex = 0; offCount = 0; wrongCount = 0; lastMatch = null;
+    alongM = 0; segIndex = 0; offCount = 0; wrongCount = 0; lastProgressAt = null; lastMatch = null; rejectedJump = false;
   }
 
   return {update, setRoute, get route() { return route; }};
