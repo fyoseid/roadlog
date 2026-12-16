@@ -12,7 +12,7 @@ import {createNavigator} from './nav/progress.js';
 import {createSpokenGuidance} from './speech.js';
 import {createSession} from './trip.js';
 import {createSim} from './sim.js';
-import {createMapView, miniMap} from './mapview.js';
+import {createMapView, miniMap, loadMarkerSelector, driveMarkerPoint} from './mapview.js';
 import {voice} from './voice.js';
 import * as ui from './ui.js';
 import * as f from './format.js';
@@ -29,6 +29,8 @@ const show = (id, on) => {
   }
 };
 const mv = createMapView('map');
+let markerSelector = null;
+loadMarkerSelector(roadInfo).then(select => { markerSelector = select; });
 const hudEl = {banner: $('banner'), arrow: $('arrow'), bdist: $('bdist'), binstr: $('binstr'), bthen: $('bthen'), spd: $('spd'), nleft: $('nleft'), nsub: $('nsub'), hud2: $('hud2')};
 
 let me = null;
@@ -432,14 +434,16 @@ function onDriveFix(fix) {
   updateRoad();
   const p = [fix.lat, fix.lon];
   if(reliable) {
-  mv.setMe(p, null, live.heading);
+  // Only marker and camera use the display point; p remains raw for arrival and rerouting.
+  const displayPoint = driveMarkerPoint(st, fix, drive.road, markerSelector, drive.demo) ?? p;
+  mv.setMe(displayPoint, null, live.heading);
   if(st.routeState==='on_route') {
     let lo=0,hi=r.cum.length-1;while(hi-lo>1){const mid=(lo+hi)>>1;if(r.cum[mid]<=st.alongM)lo=mid;else hi=mid;}
     mv.setProgress(r,lo,pointAt(r,st.alongM));
   }
   if (follow) {
     const z = live.currentMs > 25 ? 15 : live.currentMs > 14 ? 16 : 17;
-    if (mv.map.getZoom() !== z) mv.map.setView(p, z, {animate: true}); else mv.map.panTo(p, {animate: !drive.demo || drive.sim.x < 12, duration: .5});
+    if (mv.map.getZoom() !== z) mv.map.setView(displayPoint, z, {animate: true}); else mv.map.panTo(displayPoint, {animate: !drive.demo || drive.sim.x < 12, duration: .5});
   }
   }
   // Arrival: the navigator's route-progress check, confirmed by the raw position being near the

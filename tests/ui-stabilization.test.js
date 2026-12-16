@@ -42,3 +42,46 @@ test('turn preview pauses rather than displays stale navigation',()=>{
  const html=upcomingTurns(r,{stepIndex:0},{reliable:false,availability:'gps_lost',current:{distanceM:20}},'Home');
  assert.match(html,/Directions paused/);assert.doesNotMatch(html,/Old Road/);
 });
+
+import {loadMarkerSelector,driveMarkerPoint} from '../js/mapview.js';
+test('optional marker engine loads only when its capability exists and fails back safely',async()=>{
+ let called=0;
+ const select=()=>null;
+ const load=async()=>{called++;return {markerPosition:select};};
+ assert.equal(await loadMarkerSelector({},load),null);
+ assert.equal(called,0);
+ assert.equal(await loadMarkerSelector({snapToRoad(){}},load),select);
+ assert.equal(called,1);
+ assert.equal(await loadMarkerSelector({snapToRoad(){}},async()=>{throw Error('offline');}),null);
+});
+test('display point uses route or cached road only for accepted reliable fixes, with no demo road lookup',()=>{
+ const fix={lat:39,lon:-94}, on={gps:'ok',fixAccepted:true,routeState:'on_route'};
+ const routePoint=[39.0001,-94],roadPoint=[39,-94.0001],raw=[39,-94];
+ let calls=0;
+ const road={snap(f){calls++;assert.equal(f,fix);return {point:roadPoint};}};
+ const select=(state,f,snap)=>({point:state.routeState==='on_route'?routePoint:snap?.point??raw});
+ assert.deepEqual(driveMarkerPoint(on,fix,road,select),routePoint);
+ const off={...on,routeState:'off_route'};
+ assert.deepEqual(driveMarkerPoint(off,fix,road,select),roadPoint);
+ assert.deepEqual(driveMarkerPoint(off,fix,road,select,true),raw);
+ assert.deepEqual(driveMarkerPoint({...off,gps:'weak'},fix,road,select),raw);
+ assert.deepEqual(driveMarkerPoint({...off,gps:'lost'},fix,road,select),raw);
+ assert.deepEqual(driveMarkerPoint({...off,fixAccepted:false},fix,road,select),raw);
+ assert.deepEqual(driveMarkerPoint(off,fix,road,null),raw);
+ assert.deepEqual(driveMarkerPoint(on,fix,road,()=>({point:[NaN,0]})),raw);
+ assert.equal(driveMarkerPoint(on,null,road,select),null);
+ assert.equal(calls,1);
+ assert.deepEqual(fix,{lat:39,lon:-94});
+});
+test('marker integration delegates to Claude route and road selector when present',async t=>{
+ const engine=await import('../js/roadinfo.js');
+ if(!engine.snapToRoad)return t.skip('Claude display engine not integrated yet');
+ const select=await loadMarkerSelector(engine);
+ assert.equal(typeof select,'function');
+ const fix={lat:39,lon:-94,acc:5},state={gps:'ok',fixAccepted:true,routeState:'on_route',offsetM:5,snapped:[39.00001,-94]};
+ const snap={point:[39,-94.00001]},road={snap:()=>snap};
+ assert.deepEqual(driveMarkerPoint(state,fix,road,select),state.snapped);
+ assert.deepEqual(driveMarkerPoint({...state,offsetM:50},fix,road,select),[39,-94]);
+ assert.deepEqual(driveMarkerPoint({...state,routeState:'off_route'},fix,road,select),snap.point);
+ assert.deepEqual(driveMarkerPoint({...state,routeState:'off_route'},fix,road,select,true),[39,-94]);
+});

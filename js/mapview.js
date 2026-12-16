@@ -8,6 +8,29 @@ const VECTOR_ATTR = '<a href="https://openfreemap.org">OpenFreeMap</a> · <a hre
 const hasWebGL = () => { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; } };
 const carSvg = '<svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#193d80" stroke="#fff" stroke-width="3"/><path d="M17 7l7 17-7-4-7 4z" fill="#fff"/></svg>';
 
+// The engine's optional display capability is loaded only when the stacked engine is present.
+// A standalone UI draft or a failed module load can still draw the raw GPS position.
+export async function loadMarkerSelector(engine, load = () => import('./nav/display.js')) {
+  if (typeof engine?.snapToRoad !== 'function') return null;
+  try {
+    const mod = await load();
+    return typeof mod?.markerPosition === 'function' ? mod.markerPosition : null;
+  } catch { return null; }
+}
+
+// Presentation only: do not feed the chosen point back into navigation or trip recording.
+export function driveMarkerPoint(state, fix, road, select, demo = false) {
+  const valid = point => Array.isArray(point) && point.length === 2 &&
+    Number.isFinite(point[0]) && Math.abs(point[0]) <= 90 &&
+    Number.isFinite(point[1]) && Math.abs(point[1]) <= 180;
+  const raw = [fix?.lat, fix?.lon];
+  if (!valid(raw)) return null;
+  if (state?.gps !== 'ok' || !state.fixAccepted || typeof select !== 'function') return raw;
+  const roadSnap = !demo && state.routeState !== 'on_route' ? (road?.snap?.(fix) ?? null) : null;
+  const point = select(state, fix, roadSnap)?.point;
+  return valid(point) ? point : raw;
+}
+
 // One-way failover: never repeatedly initialize a failing WebGL context.
 export function startVectorBasemap({loadStyle, mount, remove, onReady, onFallback, timeoutMs=10000}) {
   let layer=null, failed=false, ready=false;
