@@ -56,16 +56,25 @@ export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, 
 }
 
 // ---- driving display ----
-export function hud(el, {step, next, toTurn, leftS, remainingM, live, demo, simX, hist, destName}) {
-  el.arrow.innerHTML = arrowSvg(step);
-  el.bdist.textContent = f.dist(toTurn, true);
-  el.binstr.textContent = stepText(step, destName);
-  if (next && next.atM - step.atM < 400) { el.bthen.innerHTML = `Then <svg viewBox="0 0 48 48">${arrowSvg(next)}</svg> ${f.esc(stepText(next, destName))}`; el.bthen.classList.remove('hide'); }
-  else el.bthen.classList.add('hide');
-  el.spd.textContent = f.mph(live.currentMs);
+// model: buildInstructionModel() output (js/nav/instruction.js). When guidance isn't reliable
+// (weak/lost GPS, checking or off route) the banner says so instead of showing a live countdown.
+const HOLD = {gps_lost: 'GPS lost', gps_weak: 'Weak GPS', checking_route: 'Checking…', off_route: 'Off route', unavailable: ''};
+export function hud(el, {model, live, demo, simX, hist, destName}) {
+  const cur = model.current, step = cur?.step || null, fol = model.following;
+  const live_ = model.reliable || model.availability === 'arrived';
+  el.banner?.classList.toggle('stale', !live_);
+  el.arrow.innerHTML = step ? arrowSvg(step) : '';
+  el.bdist.textContent = live_ && cur?.distanceM != null ? f.dist(cur.distanceM, true) : (HOLD[model.availability] ?? '');
+  el.binstr.textContent = model.availability === 'off_route' ? 'Finding a new route' : step ? stepText(step, destName) : '';
+  // "Then" line only when the following maneuver comes soon after the current one
+  if (live_ && fol && cur?.distanceM != null && fol.distanceM != null && fol.distanceM - cur.distanceM < 400) {
+    el.bthen.innerHTML = `Then <svg viewBox="0 0 48 48">${arrowSvg(fol.step)}</svg> ${f.esc(stepText(fol.step, destName))}`; el.bthen.classList.remove('hide');
+  } else el.bthen.classList.add('hide');
+  if (model.gps === 'ok') el.spd.textContent = f.mph(live.currentMs); else if (model.gps === 'lost') el.spd.textContent = '–';
+  const leftS = model.remainingS ?? 0;
   el.nleft.textContent = f.dur(leftS);
   // arrival clock: real trips use the wall clock; demo trips convert simulated seconds at the demo speed
-  el.nsub.textContent = `${f.dist(remainingM)} · ${f.time(Date.now() + leftS * 1000 / (demo ? simX : 1))}`;
+  el.nsub.textContent = `${f.dist(model.remainingM ?? 0)} · ${f.time(Date.now() + leftS * 1000 / (demo ? simX : 1))}`;
   let h = `<span>${demo ? 'Simulated' : 'Trip'} <strong class="num">${f.clock(live.elapsedS)}</strong></span><span>Top <strong class="num">${f.mph(live.maxSpeedMs)} mph</strong></span>`;
   if (hist) {
     const diff = (live.elapsedS + leftS) - hist.avgS;

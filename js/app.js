@@ -6,6 +6,7 @@ import {destinationStats, timePattern, lifetime, near} from './stats.js';
 import * as routing from './routing.js';
 import {createRerouteGate} from './reroute.js';
 import {createNavigator} from './nav/progress.js';
+import {createSpokenGuidance} from './speech.js';
 import {createSession} from './trip.js';
 import {createSim} from './sim.js';
 import {createMapView, miniMap} from './mapview.js';
@@ -18,7 +19,7 @@ import * as places from './places.js';
 const $ = id => document.getElementById(id);
 const show = (id, on) => $(id).classList.toggle('hide', !on);
 const mv = createMapView('map');
-const hudEl = {arrow: $('arrow'), bdist: $('bdist'), binstr: $('binstr'), bthen: $('bthen'), spd: $('spd'), nleft: $('nleft'), nsub: $('nsub'), hud2: $('hud2')};
+const hudEl = {banner: $('banner'), arrow: $('arrow'), bdist: $('bdist'), binstr: $('binstr'), bthen: $('bthen'), spd: $('spd'), nleft: $('nleft'), nsub: $('nsub'), hud2: $('hud2')};
 
 let me = null;          // latest real GPS position
 let dest = null, route = null, routeOrigin = null, routeSet = null, routeSel = 0, routeReq = null;
@@ -269,27 +270,34 @@ async function startDrive(demo) {
   const clock = demo ? () => sim.t : () => Date.now();
   const origin = {lat: +routeOrigin.ll[0].toFixed(5), lon: +routeOrigin.ll[1].toFixed(5), label: demo ? 'Demo start' : 'Your location'};
   drive = {demo, sim, hist, session: createSession({kind, route, dest, origin, clock}), route, gate: createRerouteGate({demo}),
-    nav: createNavigator(route, NAV), gps: null, gotFix: false, arriveHits: 0, watch: null};
-  for (const st of route.steps) st.said = {};
+    nav: createNavigator(route, NAV), guide: createSpokenGuidance({voice}), gps: null, gotFix: false, arriveHits: 0, watch: null};
   mv.drawRoute(route); // only the chosen route while driving
   sheet(null); show('results', false);
   show('top', false); show('fabs', false); show('banner', true); show('navbar', true); show('mute', true); renderMute();
   follow = true; show('recenter', false);
   mv.setNavMode(true);
+  voice.say(routing.stepText(route.steps[0], dest.name));   // before the first fix, so an urgent first cue can follow it
   if (demo) { show('simbar', true); setSimButtons(4); sim.start(); }
   else {
     // use the last real position only if it is recent; never invent one
-    if (me && Date.now() - me.t < 15000) onDriveFix(me); else setGps(drive.nav.update(null, Date.now()).gps);
+    if (me && Date.now() - me.t < 15000) onDriveFix(me); else watchTick(drive);
     // GPS watchdog: notices when fixes stop arriving (tunnels, garages)
     const d = drive;
-    d.watch = setInterval(() => { if (drive === d) setGps(d.nav.update(null, Date.now()).gps); }, 1000);
+    d.watch = setInterval(() => { if (drive === d) watchTick(d); }, 1000);
   }
-  voice.say(routing.stepText(route.steps[0], dest.name));
   mv.map.setView(!demo && me ? [me.lat, me.lon] : route.geometry[0], 17);
   try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
 }
 document.addEventListener('visibilitychange', async () => { if (drive && document.visibilityState === 'visible' && navigator.wakeLock) try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {} });
 
+// no new fix this second: let the navigator age the GPS state, and keep the banner honest
+function watchTick(d) {
+  const st = d.nav.update(null, Date.now()), live = d.session.live();
+  const {model} = d.guide.update(st, {destName: dest.name, fresh: false});     // stops any cue first if guidance went unreliable
+  d.model = model;
+  if (st.step) ui.hud(hudEl, {model, live, demo: d.demo, simX: d.sim?.x || 1, hist: d.hist, destName: dest.name});
+  setGps(st.gps);                                                  // then "GPS signal lost" can be heard
+}
 function setGps(state) {
   if (!drive || drive.gps === state) return;
   const was = drive.gps; drive.gps = state;
@@ -323,12 +331,11 @@ function onDriveFix(fix) {
   drive.arriveHits = st.arrived && nearEnd ? drive.arriveHits + 1 : 0;
   if (drive.arriveHits >= 2) return arrive();
   if (st.reroute) maybeReroute(p, Number.isFinite(fix.heading) ? fix.heading : live.heading);
-  const step = st.step;
-  ui.hud(hudEl, {step, next: st.nextStep, toTurn: st.toManeuverM, leftS: st.remainingS, remainingM: st.remainingM, live, demo: drive.demo, simX: drive.sim?.x || 1, hist: drive.hist, destName: dest.name});
-  if (st.gps !== 'ok') return;                     // no voice on shaky positions
-  const v = Math.max(live.currentMs || 0, 8), far = Math.max(400, v * 30);
-  if (st.toManeuverM < far && st.toManeuverM > 150 && !step.said.far && step.distanceM !== 0) { step.said.far = 1; voice.say(`In ${routing.spokenDist(st.toManeuverM)}, ${routing.stepText(step, dest.name)}`); }
-  if (st.toManeuverM <= Math.max(60, v * 6) && !step.said.now) { step.said.now = step.said.far = 1; voice.say(routing.stepText(step, dest.name)); }
+  // Turn-by-turn: the guidance engine schedules cues; speech.js speaks them now or drops them.
+  const speedMps = st.gps === 'ok' && Number.isFinite(live.currentMs) ? live.currentMs : undefined;
+  const {model} = drive.guide.update(st, {speedMps, destName: dest.name});
+  drive.model = model;
+  ui.hud(hudEl, {model, live, demo: drive.demo, simX: drive.sim?.x || 1, hist: drive.hist, destName: dest.name});
 }
 // one reroute at a time, never during the cooldown, never on demo drives (rules in reroute.js)
 function maybeReroute(p, heading) {
@@ -341,8 +348,7 @@ async function reroute(p, heading) {
     const set = await routing.routes(p, [dest.lat, dest.lon], {alternatives: false, signal: ctl.signal, tries: 1, heading});
     if (drive !== d || ctl.signal.aborted) return;
     const r = set.routes[0];
-    for (const st of r.steps) st.said = {};
-    d.route = r; route = r; d.nav.setRoute(r); mv.drawRoute(r);
+    d.route = r; route = r; d.nav.setRoute(r); d.guide.reset(); mv.drawRoute(r);
     voice.say('Route updated');
   } catch (e) {
     if (e.code !== 'aborted' && drive === d) toast('Could not update the route. It will try again.');
@@ -352,6 +358,7 @@ function endUi() {
   if (drive?.sim) drive.sim.stop();
   if (drive?.watch) clearInterval(drive.watch);
   drive?.gate?.cancel();
+  drive?.guide?.reset();                           // silence and forget any pending cue
   show('gpsnote', false);
   try { wakeLock?.release(); } catch (e) {} wakeLock = null;
   for (const id of ['banner', 'navbar', 'mute', 'recenter', 'simbar']) show(id, false);
@@ -434,4 +441,4 @@ $('okmodal').addEventListener('click', () => { show('modal', false); try { local
 store.load();
 startGps();
 // test hook
-window.roadlog = {get drive() { return drive; }, get route() { return route; }, get routeSet() { return routeSet; }, onDriveFix: f => onDriveFix(f), startDrive: demo => startDrive(demo), get S() { return S; }, map: mv.map, store, chooseDest};
+window.roadlog = {get drive() { return drive; }, get route() { return route; }, get routeSet() { return routeSet; }, onDriveFix: f => onDriveFix(f), get model() { return drive?.model; }, startDrive: demo => startDrive(demo), get S() { return S; }, map: mv.map, store, chooseDest};

@@ -17,6 +17,7 @@ Plain ES modules, no build step, served as-is by GitHub Pages. Leaflet is the on
 | `js/nav/matching.js` | (ChatGPT) GPS position to nearest point on the route | no |
 | `js/nav/progress.js` | (ChatGPT) `createNavigator`: progress, ETA, step countdown, off-route, wrong way, GPS state, arrival | no |
 | `js/routing.js` | Wrappers over the provider (one retry), turn instruction wording | no |
+| `js/speech.js` | Phase 2: speaks guidance cues now or drops them (no queue), cuts speech when guidance turns unreliable, resets on reroute/stop | speech only |
 | `js/reroute.js` | When the app may request a reroute: cooldown, one at a time, cancel | no |
 | `js/search.js` | Nearby-first search: intent (category, business, address), providers, distance ranking | no |
 | `js/hours.js` | Reads OpenStreetMap opening hours (common forms only; unknown forms give no status) | no |
@@ -123,3 +124,18 @@ NavState.reroute ─► reroute gate (cooldown, one at a time, GPS ok, not demo)
 - **Arrival.** The navigator says "arrived" within 35 m of the route end. The app ends the trip only when that is confirmed on two fixes in a row with the raw position within 75 m of the route end (or 35 m of the destination pin), so one GPS jump can't end a trip.
 - **No GPS at start.** A real drive can start without a fix: it shows "Waiting for GPS signal…", blanks the speed and centers on the route start. A remembered position older than 15 s is not used.
 - **Not changed:** trip measurement (`tracker.js`, `trip.js`), storage, stats, search, and the demo drive (`sim.js` still reads the older step field names, which `routing.js` keeps as aliases).
+
+## Phase 2 turn-by-turn (branch `phase2-turn-by-turn`)
+
+ChatGPT owns `js/nav/guidance.js` (when a cue is due) and `js/nav/instruction.js` (HUD model). Claude owns wiring, wording, speech and the HUD. See [PHASE2-GUIDANCE.md](PHASE2-GUIDANCE.md).
+
+```
+fix ─► navigator.update ─► NavState ─► speech.js: guidance.update(navState, {speedMps}) ─► cue? ─► cueText() ─► voice.say (now or never)
+                                                └► buildInstructionModel ─► ui.hud (banner, "then" line, ETA)
+watchdog tick (no fix) ─► navigator.update(null) ─► speech.js with fresh:false (HUD only, no cue scheduling)
+```
+
+- **Wording** stays in `routing.js`: `stepText()`, `spokenDist()`, and `cueText()` for cue stages (advance/prepare: "In 900 feet, turn right…", now: the instruction, arrive: "<destination> is on the right").
+- **No stale speech.** Speech is never queued: each cue replaces whatever is playing. Speech is cut when guidance becomes unreliable (weak/lost GPS, checking or off route), on reroute, and when the drive ends.
+- **HUD.** The banner shows the countdown and the following maneuver only when guidance is reliable. Otherwise it turns grey and says "GPS lost", "Weak GPS", "Checking…" or "Off route".
+- **Unchanged from Phase 1:** arrival confirmation (the guidance "arrive" cue never ends a trip), reroute gate, GPS watchdog.
