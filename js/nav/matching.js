@@ -40,19 +40,41 @@ export function matchPosition(route, position, options = {}) {
   const {geometry, cumM} = routeGeometry(route);
   const last = options.previousSegmentIndex;
   const scan = (from, to) => {
-    let best = null;
+    const candidates = [];
+    let minDistance = Infinity;
     for (let i = from; i < to; i++) {
       const candidate = project(position, geometry[i], geometry[i + 1], i, cumM);
-      const closer = !best || candidate.distanceM < best.distanceM - 0.01;
-      const tiedButMoreContinuous = best && Math.abs(candidate.distanceM - best.distanceM) <= 0.01 &&
-        (options.preferForward
-          ? i > best.segmentIndex
-          : Number.isInteger(last) &&
-            (Math.abs(i - last) < Math.abs(best.segmentIndex - last) ||
-              (Math.abs(i - last) === Math.abs(best.segmentIndex - last) && i > best.segmentIndex)));
-      if (closer || tiedButMoreContinuous) best = candidate;
+      candidates.push(candidate);
+      if (candidate.distanceM < minDistance) minDistance = candidate.distanceM;
     }
-    return best;
+    if (!candidates.length) return null;
+
+    // On overlapping geometry (especially U-turns), position alone cannot
+    // distinguish two route legs. At driving speed, use the device heading
+    // to choose the correctly oriented leg among candidates close to the
+    // nearest projection. This does not override a materially closer road.
+    const hasHeading = Number.isFinite(options.heading);
+    const headingWindowM = Number.isFinite(options.headingWindowM)
+      ? Math.max(0, options.headingWindowM) : 8;
+    const eligible = hasHeading
+      ? candidates.filter(c => c.distanceM <= minDistance + headingWindowM)
+      : candidates.filter(c => c.distanceM <= minDistance + 0.01);
+    const headingDelta = c => {
+      if (!hasHeading) return 0;
+      return Math.abs(((options.heading - c.bearing + 540) % 360) - 180);
+    };
+    eligible.sort((x, y) => {
+      const delta = headingDelta(x) - headingDelta(y);
+      if (Math.abs(delta) > 0.1) return delta;
+      if (options.preferForward && x.segmentIndex !== y.segmentIndex)
+        return y.segmentIndex - x.segmentIndex;
+      if (Number.isInteger(last)) {
+        const continuity = Math.abs(x.segmentIndex - last) - Math.abs(y.segmentIndex - last);
+        if (continuity) return continuity;
+      }
+      return x.distanceM - y.distanceM;
+    });
+    return eligible[0];
   };
   const window = Number.isInteger(options.localWindow) ? Math.max(1, options.localWindow) : 40;
   if (Number.isInteger(last) && last >= 0 && last < geometry.length - 1) {
