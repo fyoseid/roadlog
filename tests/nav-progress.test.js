@@ -13,7 +13,11 @@ test('GPS starts weak and becomes lost only after the startup grace period',()=>
 test('steps are normalized into traversal order for looping routes',()=>{const looping={...route,steps:[{index:0,type:'depart',atM:0},{index:1,type:'turn',atM:180},{index:2,type:'turn',atM:90},{index:3,type:'arrive',atM:222}]};const nav=createNavigator(looping);assert.equal(nav.route.steps[1].atM,90);assert.equal(nav.route.steps[2].atM,180);});
 
 test('rejects an implausible forward GPS jump without latching progress or arrival',()=>{
-  const longRoute={...route,geometry:[[38,-94],[38+2200/111195,-94]],cumM:[0,2200],distanceM:2200,durationS:1320,steps:[{type:'depart',atM:0},{type:'arrive',atM:2200}]};
+  // The synthetic route must extend beyond every normal fix. Otherwise the
+  // 500-560m setup positions are correctly classified as beyond-destination.
+  const longRoute={...route,geometry:[[38,-94],[38+2200/111195,-94]],
+    cumM:[0,2200],distanceM:2200,durationS:1320,
+    steps:[{type:'depart',atM:0},{type:'arrive',atM:2200}]};
   const nav=createNavigator(longRoute,{arriveRadiusM:5});
   for(let i=0;i<5;i++) nav.update({lat:38+(500+i*15)/111195,lon:-94,acc:5,speed:15,t:i*1000},i*1000);
   const jumped=nav.update({lat:38+1990/111195,lon:-94,acc:5,speed:15,t:5000},5000);
@@ -100,7 +104,9 @@ test('negative route duration is normalized to zero',()=>{
 });
 
 test('rejects a single impossible forward jump and recovers on the next valid fix',()=>{
-  const longRoute={...route,geometry:[[38,-94],[38+2200/111195,-94]],cumM:[0,2200],distanceM:2200,durationS:1320,steps:[{type:'depart',atM:0},{type:'arrive',atM:2200}]};
+  const longRoute={...route,geometry:[[38,-94],[38+2200/111195,-94]],
+    cumM:[0,2200],distanceM:2200,durationS:1320,
+    steps:[{type:'depart',atM:0},{type:'arrive',atM:2200}]};
   const nav=createNavigator(longRoute,{offRouteM:55});
   for(let t=0;t<5;t++) nav.update({lat:38+(500+t*15)/111195,lon:-94,acc:5,speed:15,t:t*1000},t*1000);
   const jumped=nav.update({lat:38+1990/111195,lon:-94,acc:5,speed:15,t:5000},5000);
