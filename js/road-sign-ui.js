@@ -16,21 +16,34 @@ export function signVisual(type) {
 const knownSign = s => !!signVisual(s?.type) && Number.isFinite(s.lat) && Math.abs(s.lat)<=90 && Number.isFinite(s.lon) && Math.abs(s.lon)<=180;
 const validFix = p => Number.isFinite(p?.lat) && Math.abs(p.lat)<=90 && Number.isFinite(p?.lon) && Math.abs(p.lon)<=180;
 const empty = state => ({limit:null,mapSigns:[],upcoming:[],status:{state,ageMs:null}});
-export function roadSignView({road,tracker,fix,state,demo=false,routeMatches=true}) {
+// route: the drive's route. A Mapbox route carries its own traffic lights, stop/yield signs, railroad
+// crossings (route.routeSigns, with atM) and posted limits (route.speedLimits); they are shown even when
+// the separate road-data service is down, and merged with its signs when it works.
+const limitOn = (route, alongM) => { const r = (route?.speedLimits || []).find(x => alongM >= x.fromM && alongM < x.toM); return r && Number.isFinite(r.limit) ? r.limit : null; };
+const sameSpot = (a, b) => a.type === b.type && hav([a.lat, a.lon], [b.lat, b.lon]) <= 30;
+export function roadSignView({road,tracker,fix,state,demo=false,routeMatches=true,route=null}) {
   if(demo) return empty('demo');
   if(!road || !validFix(fix) || state?.gps!=='ok' || !routeMatches) return empty('paused');
   const info=road.current(fix,state.routeState);
   const nearby=road.signsNear?.(fix.lat,fix.lon,1000) ?? info?.signs ?? [];
   const byKey=new Map();
   for(const s of nearby) if(knownSign(s)&&hav([fix.lat,fix.lon],[s.lat,s.lon])<=1000) byKey.set(s.type+':'+s.id,s);
-  const mapSigns=[...byKey.values()];
-  const status=road.status?.(fix) ?? {state:'unavailable',ageMs:null};
   const reliable=state.routeState==='on_route' && Number.isFinite(state.alongM);
-  const upcoming=reliable && tracker && typeof road.signsNear==='function'
-    ? tracker.ahead(state.alongM,mapSigns,{aheadM:600,behindM:0}).filter(s=>knownSign(s)&&Number.isFinite(s.distM)&&s.distM>=0&&s.distM<=600)
+  const fromRoute=Array.isArray(route?.routeSigns) ? route.routeSigns.filter(knownSign) : null;
+  if(fromRoute && reliable) for(const s of fromRoute)
+    if(s.atM>=state.alongM-50 && s.atM<=state.alongM+2000 && ![...byKey.values()].some(o=>sameSpot(o,s))) byKey.set(s.type+':'+s.id,s);
+  const mapSigns=[...byKey.values()];
+  let status=road.status?.(fix) ?? {state:'unavailable',ageMs:null};
+  let upcoming=reliable && tracker && typeof road.signsNear==='function'
+    ? tracker.ahead(state.alongM,mapSigns.filter(s=>s.source!=='route'),{aheadM:600,behindM:0}).filter(s=>knownSign(s)&&Number.isFinite(s.distM)&&s.distM>=0&&s.distM<=600)
     : [];
-  return {mapSigns,limit:reliable && Number.isFinite(info?.limit) ? info.limit : null,upcoming,
-    status:!reliable?{state:'paused',ageMs:null}:!tracker?{state:'unavailable',ageMs:null}:status};
+  if(fromRoute && reliable) {
+    for(const s of fromRoute){const d=s.atM-state.alongM; if(d>=0&&d<=600&&!upcoming.some(o=>sameSpot(o,s)))upcoming.push({...s,distM:Math.round(d)});}
+    upcoming.sort((a,b)=>a.distM-b.distM);
+    if(['loading','retrying','none','unavailable'].includes(status.state)) status={state:'route',ageMs:null};
+  }
+  const limit=reliable ? (Number.isFinite(info?.limit) ? info.limit : limitOn(route,state.alongM)) : null;
+  return {mapSigns,limit,upcoming,status:!reliable?{state:'paused',ageMs:null}:(!tracker&&!fromRoute)?{state:'unavailable',ageMs:null}:status};
 }
 export function roadSignPanel(view) {
   const status=view?.status||{}, state=status.state;
