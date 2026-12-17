@@ -12,6 +12,7 @@ export function placeAddress(p) {
   return Number.isFinite(p?.lat) && Number.isFinite(p?.lon) ?
     `Address unavailable · ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` : 'Address unavailable';
 }
+export const sameStops = (a,b) => Array.isArray(a) && Array.isArray(b) && a.length===b.length && a.every((p,i)=>Array.isArray(p)&&Array.isArray(b[i])&&p.length===2&&p[0]===b[i][0]&&p[1]===b[i][1]);
 const demoChip = '<span class="chip">Demo drive</span>';
 
 // ---- turn arrows ----
