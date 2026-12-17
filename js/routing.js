@@ -107,6 +107,20 @@ export function spokenDist(m) {
 }
 
 // Spoken wording for a guidance cue (js/nav/guidance.js): advance/prepare/now/arrive.
+// Spoken lane advice from step.lanes (left to right): "Use the left 2 lanes", "Use the right lane",
+// "Use any of the middle 3 lanes". Empty when there is no lane data or nothing to choose.
+const NUM = ['', 'one', 'two', 'three', 'four', 'five', 'six'];
+export function laneHint(lanes) {
+  if (!Array.isArray(lanes) || lanes.length < 2) return '';
+  const ok = lanes.map(l => !!l.valid), n = ok.filter(Boolean).length;
+  if (!n || n === lanes.length) return '';
+  const first = ok.indexOf(true), last = ok.lastIndexOf(true);
+  if (last - first + 1 !== n) return '';                 // usable lanes not side by side: don't guess
+  const count = n === 1 ? 'lane' : `${NUM[n] || n} lanes`;
+  if (first === 0) return `Use the left ${n === 1 ? '' : (NUM[n] || n) + ' '}lane${n === 1 ? '' : 's'}`;
+  if (last === lanes.length - 1) return `Use the right ${n === 1 ? '' : (NUM[n] || n) + ' '}lane${n === 1 ? '' : 's'}`;
+  return n === 1 ? 'Use the middle lane' : `Use the middle ${count}`;
+}
 export function cueText(cue, destName) {
   if (!cue?.step) return '';
   const s = cue.step;
@@ -115,7 +129,10 @@ export function cueText(cue, destName) {
     return `${destName || 'Your destination'} is${side}`;
   }
   const text = stepText(s, destName);
-  const head = cue.stage === 'now' || !(cue.distanceM > 0) ? text : `In ${spokenDist(cue.distanceM)}, ${text}`;
+  let head = cue.stage === 'now' || !(cue.distanceM > 0) ? text : `In ${spokenDist(cue.distanceM)}, ${text}`;
+  // lane advice on the early cues only; at the maneuver itself it is too late to change lanes
+  const lanes = cue.stage === 'now' ? '' : laneHint(s.lanes);
+  if (lanes) head += `. ${lanes}`;
   if (!cue.then?.step) return head;
   const n = cue.then.step, nt = n.type === 'arrive' ? `arrive at ${destName || 'your destination'}` : stepText(n, destName);
   return `${head}, then ${nt.charAt(0).toLowerCase() + nt.slice(1)}`;
