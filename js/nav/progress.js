@@ -81,11 +81,16 @@ export function createNavigator(inputRoute, config = {}) {
     const toManeuverM = Math.max(0, atM - measuredProgress);
     const destination = route.geometry[route.geometry.length - 1];
     const destinationDistanceM = lastFix ? hav([lastFix.lat, lastFix.lon], destination) : Infinity;
+    // multi-stop routes: a stop counts as reached once progress is within 15 m of it or past it
+    const stopLegs = (route.legs || []).filter(l => !l.final && finite(l.endAtM));
+    const stopsPassed = stopLegs.filter(l => l.endAtM <= measuredProgress + 15).length;
+    const upcoming = stopLegs[stopsPassed];
+    const nextStop = upcoming ? {index: stopsPassed, toM: Math.max(0, upcoming.endAtM - measuredProgress), location: upcoming.stop} : null;
     const arrived = allowArrival && gps === 'ok' && offCount === 0 && wrongCount === 0 && remainingM <= cfg.arriveRadiusM && destinationDistanceM <= cfg.arriveRadiusM;
     return {
       alongM: measuredProgress, remainingM, remainingS,
       etaMs: finite(nowMs) ? nowMs + remainingS * 1000 : null,
-      stepIndex: index, toManeuverM, step, nextStep,
+      stepIndex: index, toManeuverM, step, nextStep, stopsPassed, nextStop,
       snapped: lastMatch?.snapped || null,
       offsetM: lastMatch?.distanceM ?? null,
       segIndex: lastMatch?.segmentIndex ?? segIndex,
