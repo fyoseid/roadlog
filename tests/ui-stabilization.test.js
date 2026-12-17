@@ -461,3 +461,47 @@ test('mocked out-and-back provider route navigates from start through turnaround
    assert.deepEqual([routeEnd(start,dest,true).lat,routeEnd(start,dest,true).lon],start.ll);
  }finally{sim?.stop();globalThis.fetch=oldFetch;SERVICES.mapbox.token=oldToken;}
 });
+
+import {addPracticeReport,activePracticeReports,practiceReportPanel,practiceReportRows,PRACTICE_REPORT_TYPES} from '../js/ui.js';
+const practiceNow=1700000000000;
+const practiceInput={category:'hazard',point:[39,-94],parked:true,navigating:false,moving:false};
+test('practice reports require explicit parked confirmation, valid points and no navigation',()=>{
+  for(const change of [{parked:false},{navigating:true},{moving:true},{point:[91,0]},{point:['39',-94]},{point:null},{category:'police'},{category:'__proto__'}]){
+    const r=addPracticeReport([],{...practiceInput,...change},practiceNow);
+    assert.ok(r.error);assert.deepEqual(r.reports,[]);
+  }
+});
+test('practice reports expire by type and cannot be renewed by duplicates',()=>{
+  const first=addPracticeReport([],practiceInput,practiceNow);
+  assert.equal(first.error,null);
+  assert.equal(first.reports[0].expiresAt,practiceNow+30*60000);
+  const duplicate=addPracticeReport(first.reports,{...practiceInput,point:[39.0001,-94]},practiceNow+60000);
+  assert.match(duplicate.error,/similar/);
+  assert.deepEqual(duplicate.reports,first.reports);
+  assert.equal(activePracticeReports(first.reports,practiceNow+30*60000).length,0);
+  for(const [category,{minutes}] of Object.entries(PRACTICE_REPORT_TYPES)){
+    const created=addPracticeReport([],{...practiceInput,category},practiceNow).reports[0];
+    assert.equal(created.expiresAt-created.createdAt,minutes*60000);
+  }
+});
+test('practice reports throttle additions and cap active list',()=>{
+  const first=addPracticeReport([],practiceInput,practiceNow).reports;
+  assert.match(addPracticeReport(first,{...practiceInput,point:[40,-94]},practiceNow+1000).error,/15 seconds/);
+  let reports=[];
+  for(let i=0;i<20;i++){
+    const result=addPracticeReport(reports,{...practiceInput,point:[39+i*.01,-94]},practiceNow+i*15000);
+    assert.equal(result.error,null);reports=result.reports;
+  }
+  assert.match(addPracticeReport(reports,{...practiceInput,point:[40,-94]},practiceNow+20*15000).error,/limit/);
+});
+test('practice report UI distinguishes unverified test incidents and expiry',()=>{
+  const panel=practiceReportPanel();
+  assert.match(panel,/never shared/);assert.match(panel,/safely parked/);
+  assert.match(panel,/id="practiceAdd" type="submit" disabled/);
+  assert.doesNotMatch(panel,/police|speed check/i);
+  const reports=addPracticeReport([],practiceInput,practiceNow).reports;
+  assert.match(practiceReportRows(reports,practiceNow),/Practice · unverified · expires in 30 min/);
+  assert.match(practiceReportRows(reports,practiceNow),/Remove outdated/);
+  assert.match(practiceReportRows(reports,practiceNow+1800000),/No practice reports/);
+  assert.match(searchHome({cats:[],saved:[],recent:[],gpsOff:false,tripsAt:()=>0}),/Practice road reports/);
+});

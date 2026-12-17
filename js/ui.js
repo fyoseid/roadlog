@@ -399,12 +399,55 @@ export function discoveryCategories(cats=[]) {
   return cats.length?`<section class="discover-places" aria-label="Find places nearby"><div class="note">Find nearby</div><div class="chips">${quick.map(chip).join('')}</div>${other.length?`<details class="discovery-more"><summary>More categories</summary><div class="chips">${other.map(chip).join('')}</div></details>`:''}</section>`:'';
 }
 export const privacyDetails = () => `<details class="map-privacy"><summary>Privacy &amp; map data</summary><p>RoadLog keeps saved places and trip history in this browser. Search terms and locations are sent to map and routing services when needed. Results are not sponsored; mapped places and hours may be incomplete. No verified business ratings are available.</p></details>`;
+// Session-only practice incidents: no persistence, sharing, or routing effects.
+export const PRACTICE_REPORT_TYPES = Object.freeze({
+  crash: {label:'Crash', minutes:30},
+  hazard: {label:'Road hazard', minutes:30},
+  congestion: {label:'Congestion', minutes:15},
+  roadwork: {label:'Roadwork', minutes:60},
+  closure: {label:'Road closure', minutes:60}
+});
+export const validPracticePoint = p => Array.isArray(p) && p.length===2 &&
+  Number.isFinite(p[0]) && Math.abs(p[0])<=90 && Number.isFinite(p[1]) && Math.abs(p[1])<=180;
+export function activePracticeReports(reports, now=Date.now()) {
+  return reports.filter(r=>Object.hasOwn(PRACTICE_REPORT_TYPES,r.category) &&
+    validPracticePoint(r.point) && Number.isFinite(r.createdAt) && r.createdAt<=now &&
+    Number.isFinite(r.expiresAt) && r.expiresAt>now);
+}
+export function addPracticeReport(reports,{category,point,parked,navigating,moving},now=Date.now()) {
+  const active=activePracticeReports(reports,now);
+  const fail=error=>({reports:active,error});
+  if(parked!==true || navigating || moving)return fail('Practice only when safely parked, with navigation stopped.');
+  if(!Number.isFinite(now)||!Object.hasOwn(PRACTICE_REPORT_TYPES,category)||!validPracticePoint(point))return fail('Choose a category and a valid map point.');
+  if(active.some(r=>r.category===category&&hav(r.point,point)<100))return fail('A similar practice report already exists nearby.');
+  if(active.some(r=>now-r.createdAt<15000))return fail('Wait 15 seconds between practice reports.');
+  if(active.length>=20)return fail('Practice limit reached. Remove an outdated report first.');
+  return {reports:[...active,{id:String(now),category,point:point.slice(),createdAt:now,
+    expiresAt:now+PRACTICE_REPORT_TYPES[category].minutes*60000}],error:null};
+}
+export function practiceReportRows(reports,now=Date.now()) {
+  const active=activePracticeReports(reports,now);
+  return active.length?active.map(r=>`<li><div><b>${PRACTICE_REPORT_TYPES[r.category].label}</b><small>Practice · unverified · expires in ${Math.ceil((r.expiresAt-now)/60000)} min</small></div><button class="ghost small" data-remove-practice="${f.esc(r.id)}" type="button">Remove outdated</button></li>`).join(''):'<li class="fine">No practice reports yet.</li>';
+}
+export function practiceReportPanel() {
+  return `<button class="grab" type="button" aria-label="Swipe up to expand or down to collapse"></button><div class="head"><div><h2>Practice road reports</h2><p class="sub">Test incidents only · never shared</p></div>${closeBtn}</div>
+  <p class="fine">Use only while safely parked. Practice markers are unverified, disappear on reload, and never affect directions.</p>
+  <form id="practiceForm" class="practice-form">
+    <label for="practiceCategory">Incident type</label><select id="practiceCategory">${Object.entries(PRACTICE_REPORT_TYPES).map(([key,type])=>`<option value="${key}">${type.label}</option>`).join('')}</select>
+    <p id="practicePoint" class="sub" aria-live="polite">Tap a test point on the map.</p>
+    <button class="ghost small" type="button" data-act="practice-center">Use map center</button>
+    <label class="practice-check"><input id="practiceParked" type="checkbox" required> I am safely parked and this is a test incident.</label>
+    <button class="primary" id="practiceAdd" type="submit" disabled>Add practice marker</button>
+    <p id="practiceStatus" class="fine" role="status"></p>
+  </form><section class="block"><h3>Active practice reports</h3><ul id="practiceRows" class="practice-rows"></ul></section>`;
+}
 export function searchHome({cats, saved, recent, gpsOff, manual, tripsAt, savedRoutes=[]}) {
   const place = p => `<button class="res" data-place="${f.esc(JSON.stringify({id:p.id || '',originalName:p.originalName || p.name,name: p.name, sub: p.sub || '', hasStreet: p.hasStreet === true, lat: p.lat, lon: p.lon, category: p.category || ''}))}"><span class="ic">${p.star ? starIcon(true) : clockIcon}</span><span class="tx"><b>${f.esc(p.name)}</b><small>${f.esc(placeAddress(p))}</small>${tripsAt(p) ? `<small class="st"><em class="hv">${tripsAt(p)} past trip${tripsAt(p) > 1 ? 's' : ''}</em></small>` : ''}</span></button>`;
   return `<button class="res savehere" data-act="savehere"><span class="ic theme-violet">${starIcon(true)}</span><span class="tx"><b>Save current location</b><small>${gpsOff?'Save map center instead':'Give this spot a custom name'}</small></span></button>
     ${gpsOff ? `<div class="note">${manual ? 'Searching from the point you picked.' : 'Location is off, so searches use the map center. Long-press the map to set where you are.'}</div>` : ''}
     ${savedRouteRows(savedRoutes)}${saved.length ? `<div class="note">Saved</div>${saved.map(p => place({...p, star: true})).join('')}` : ''}
     ${recent.length ? `<div class="note">Recent</div>${recent.map(place).join('')}` : ''}
+    <button class="res" data-act="practice-reports"><span class="ic practice-report-icon" aria-hidden="true">!</span><span class="tx"><b>Practice road reports</b><small>Try reporting incidents without sharing</small></span></button>
     ${discoveryCategories(cats)}${privacyDetails()}
     ${!saved.length && !recent.length && !savedRoutes.length ? '<div class="note">Search for a business, a type of place like "gas", or an address.</div>' : ''}`;
 }

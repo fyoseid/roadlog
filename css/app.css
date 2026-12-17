@@ -339,3 +339,15 @@ body.driving .map-compass{z-index:650}
 .planning-options{margin-top:14px;padding-top:8px;border-top:1px solid var(--line)}
 
 .route-mode{border:1px solid var(--line);border-radius:12px;margin:12px 0;padding:8px;min-width:0}.route-mode legend{font-size:13px;font-weight:600;padding:0 6px}.route-mode-actions{display:flex;gap:6px}.route-mode-actions button{flex:1;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--soft);color:var(--ink);font-weight:600}.route-mode-actions button[aria-pressed=true]{background:#2466db;color:#fff;border-color:#2466db}.route-mode-actions button:disabled{opacity:.4}.route-mode>.ghost{min-height:44px;width:100%}
+
+/* Practice reports are visually distinct from mapped signs and live traffic. */
+.practice-report-icon{color:#6132a4;font-weight:800}
+.practice-form{display:grid;gap:10px;margin-top:14px}
+.practice-form select{width:100%;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;font:inherit;background:var(--bg);color:var(--ink)}
+.practice-check{display:flex;align-items:center;gap:10px;font-size:15px;min-height:44px}
+.practice-check input{width:20px;height:20px;flex:none;accent-color:#6132a4}
+.practice-form .fine{margin:0}
+.practice-rows{list-style:none;padding:0;margin:0}
+.practice-rows li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0}
+.practice-rows small{display:block;color:var(--mute)}
+.practice-marker{display:grid;place-items:center;width:44px;height:26px;border:2px dashed #6132a4;border-radius:7px;background:#fff;color:#6132a4;font-size:11px;font-weight:800;box-shadow:0 1px 4px #0003}

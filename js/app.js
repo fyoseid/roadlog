@@ -54,9 +54,11 @@ let follow = true, gpsDenied = false, firstFix = true, wakeLock = null, mini = n
 let toastT;
 function toast(msg, ms = 3500) { const t = $('toast'); t.textContent = msg; t.classList.remove('hide'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hide'), ms); }
 let sheetOpen = null;
-function sheet(id) { if(id!==sheetOpen) { if(id) $(id).classList.remove('expanded','collapsed'); sheetOpen=id; } for (const s of ['preview', 'trips', 'report', 'list']) show(s, s === id); if (id !== 'list') show('areabtn', false); placeFabs(); }
+let practiceReports=[], practicePoint=null, practiceTimer=null;
+const sheetIds=['preview','trips','report','list','practiceReports'];
+function sheet(id) { if(sheetOpen==='practiceReports'&&id!=='practiceReports'){clearInterval(practiceTimer);practiceTimer=null;practicePoint=null;mv.setPracticeReports([]);} if(id!==sheetOpen) { if(id) $(id).classList.remove('expanded','collapsed'); sheetOpen=id; } for (const s of sheetIds) show(s, s === id); if (id !== 'list') show('areabtn', false); placeFabs(); }
 function placeFabs() {
-  const open = ['preview', 'trips', 'report', 'list'].find(s => !$(s).classList.contains('hide'));
+  const open = sheetIds.find(s => !$(s).classList.contains('hide'));
   const h = open ? $(open).offsetHeight : 0;
   show('fabs', !drive && h < innerHeight * 0.6); // a tall sheet covers the buttons, so hide them
   $('fabs').style.bottom = open ? (h + 14) + 'px' : '';
@@ -73,7 +75,7 @@ function placeFabs() {
   }
 }
 window.addEventListener('resize', placeFabs);
-installSheetGestures(['preview','trips','report','list'].map($),placeFabs);
+installSheetGestures(sheetIds.map($),placeFabs);
 
 /* ---------- Upcoming turns: display only; navigation engine remains authoritative ---------- */
 let turnsOpen=false, renderedTurnList='';
@@ -105,6 +107,7 @@ function startGps() {
     if(!valid && !drive)return;
     if (drive && !drive.demo) return onDriveFix(fix);
     if (drive) return; // demo owns the car icon
+    if(sheetOpen==='practiceReports'&&practiceMoving()){sheet(null);toast('Practice reports are available only when safely parked.');}
     if(!freshMe() || fix!==me)return;
     mv.setMe([fix.lat, fix.lon], fix.acc);
     updateCompass(fix);
@@ -286,6 +289,7 @@ $('results').addEventListener('click', e => {
   if (b.dataset.pick != null) return pick(+b.dataset.pick, 'live');
   if (b.dataset.cat) { const c = search.CATEGORIES.find(c => c.id === b.dataset.cat); q.value = c.label; show('clear', true); return openList(c.label); }
   if (b.dataset.place) { const p = JSON.parse(b.dataset.place); show('results', false); q.blur(); q.value = p.name; show('clear', true); mv.clearResults(); return chooseDest(p); }
+  if (b.dataset.act === 'practice-reports') return openPracticeReports();
   if (b.dataset.act === 'savehere') openSaveHere();
   if (b.dataset.act === 'all') openList(S.q);
   if (b.dataset.act === 'retry') runSearch(S.q, 'live');
@@ -307,12 +311,13 @@ mv.map.on('moveend', () => {
 $('areabtn').addEventListener('click', () => { const c = mv.map.getCenter(); show('areabtn', false); runSearch(S.q, 'list', 0, {ll: [c.lat, c.lng], source: 'area'}); sheet('list'); });
 // location off: long-press (or right-click) the map to say where you are
 mv.map.on('click', e=> {
+  if(sheetOpen==='practiceReports'&&!drive){pickPracticePoint([e.latlng.lat,e.latlng.lng]);return;}
   if(!addingStop||drive||!dest||sheetOpen!=='preview'||plannedStops.length>=(plannedRoundTrip?7:8))return;
   plannedStops=ui.editStops(plannedStops,'add',null,[e.latlng.lat,e.latlng.lng]);
   chooseDest(dest,true);
 });
 mv.map.on('contextmenu', e => {
-  if (drive || addingStop) return;
+  if (drive || addingStop || sheetOpen==='practiceReports') return;
   if(freshMe()) {
     cancelSearch(); show('results',false); q.blur();
     chooseDest({name:'Dropped pin',sub:'',lat:e.latlng.lat,lon:e.latlng.lng,hasStreet:false});
@@ -322,6 +327,48 @@ mv.map.on('contextmenu', e => {
   mv.setMe([manual.lat, manual.lon], 25);
   toast('Searches will start from here. Turn on location for live navigation.', 4000);
 });
+
+/* ---------- session-only practice reporting ---------- */
+function practiceMoving(){const fix=freshMe();return !!fix&&Number.isFinite(fix.speed)&&fix.speed>0.5;}
+function refreshPracticeReports(){
+  if(sheetOpen!=='practiceReports'||drive)return;
+  practiceReports=ui.activePracticeReports(practiceReports);
+  $('practiceRows').innerHTML=ui.practiceReportRows(practiceReports);
+  mv.setPracticeReports(practiceReports,practicePoint);
+  placeFabs();
+}
+function openPracticeReports(){
+  if(drive||practiceMoving())return toast('Practice reports are available only when safely parked.');
+  if(dest||addingStop)return toast('Close your route preview before practicing reports.');
+  dismissSearch();mv.clearResults();practicePoint=null;
+  $('practiceReports').innerHTML=ui.practiceReportPanel();
+  sheet('practiceReports');refreshPracticeReports();
+  clearInterval(practiceTimer);practiceTimer=setInterval(refreshPracticeReports,15000);
+}
+function pickPracticePoint(point){
+  if(drive||practiceMoving()||sheetOpen!=='practiceReports'||!ui.validPracticePoint(point))return;
+  practicePoint=point;
+  $('practicePoint').textContent='Test point selected: '+point.map(n=>n.toFixed(5)).join(', ');
+  $('practiceAdd').disabled=false;
+  mv.setPracticeReports(practiceReports,practicePoint);
+}
+$('practiceReports').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b||sheetOpen!=='practiceReports')return;
+  if(b.dataset.act==='close')return sheet(null);
+  if(drive||practiceMoving())return sheet(null);
+  if(b.dataset.act==='practice-center'){const c=mv.map.getCenter();pickPracticePoint([c.lat,c.lng]);}
+  if(b.dataset.removePractice){practiceReports=practiceReports.filter(r=>r.id!==b.dataset.removePractice);refreshPracticeReports();}
+});
+$('practiceReports').addEventListener('submit',e=>{
+  e.preventDefault();if(sheetOpen!=='practiceReports')return;
+  const result=ui.addPracticeReport(practiceReports,{category:$('practiceCategory').value,point:practicePoint,
+    parked:$('practiceParked').checked,navigating:!!drive,moving:practiceMoving()});
+  practiceReports=result.reports;
+  $('practiceStatus').textContent=result.error||'Practice marker added. Nothing was shared.';
+  if(!result.error){practicePoint=null;$('practicePoint').textContent='Tap another test point on the map.';$('practiceParked').checked=false;$('practiceAdd').disabled=true;}
+  refreshPracticeReports();
+});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&sheetOpen==='practiceReports')sheet(null);});
 
 /* ---------- preview: route estimate + destination intelligence ---------- */
 function startPoint() {
