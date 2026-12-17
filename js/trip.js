@@ -3,7 +3,7 @@
 import {createTracker} from './tracker.js';
 import {thin} from './geo.js';
 
-export function createSession({kind, route, dest, origin, clock}) {
+export function createSession({kind, route, dest, origin, clock, roundTrip = false}) {
   const wallStart = Date.now();
   const clockStart = clock();
   const tracker = createTracker(clockStart);
@@ -22,7 +22,7 @@ export function createSession({kind, route, dest, origin, clock}) {
       const d0 = new Date(wallStart);
       return {
         v: 2, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), kind,
-        origin, dest: {name: dest.name, sub: dest.sub, lat: dest.lat, lon: dest.lon},
+        origin, dest: {name: dest.name, sub: dest.sub, lat: dest.lat, lon: dest.lon}, ...(roundTrip ? {roundTrip: true} : {}),
         departedAt: wallStart,
         arrivedAt: Date.now(),
         elapsedS: Math.round(demo ? (Date.now() - wallStart) / 1000 : tripS), // real time from departure to arrival
