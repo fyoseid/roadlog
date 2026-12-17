@@ -13,7 +13,7 @@ export const daypart = h => h < 5 ? 'night' : h < 11 ? 'morning' : h < 16 ? 'mid
 export const isWeekend = dow => dow === 0 || dow === 6;
 
 export function destinationStats(trips, lat, lon) {
-  const list = trips.filter(t => near(t, lat, lon)).sort((a, b) => b.arrivedAt - a.arrivedAt);
+  const list = trips.filter(t => !t.roundTrip && near(t, lat, lon)).sort((a, b) => b.arrivedAt - a.arrivedAt);
   if (!list.length) return null;
   const durs = nums(list.map(tripDuration));
   const fastest = list.reduce((a, b) => (tripDuration(b) ?? Infinity) < (tripDuration(a) ?? Infinity) ? b : a);
@@ -77,7 +77,7 @@ export function lifetime(trips, now = Date.now()) {
 // and the middle half of your trips as the range. confidence: low (3-4 trips), medium (5-9), high (10+).
 // vsRouteS: how much longer (+) or shorter (-) you usually take than the route's own estimate.
 export function predictTrip(trips, lat, lon, when = new Date(), routeS = null) {
-  const all = trips.filter(t => near(t, lat, lon) && Number.isFinite(tripDuration(t)) && tripDuration(t) > 0);
+  const all = trips.filter(t => !t.roundTrip && near(t, lat, lon) && Number.isFinite(tripDuration(t)) && tripDuration(t) > 0);
   const part = daypart(when.getHours()), wk = isWeekend(when.getDay());
   const sameTime = all.filter(t => t.departHour != null && daypart(t.departHour) === part && isWeekend(t.departDow) === wk);
   const min = STATS.minTripsForPattern;
