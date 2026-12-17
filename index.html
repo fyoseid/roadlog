@@ -54,9 +54,11 @@
 <button class="fab" id="reportfab" aria-label="Report a hazard or police" title="Report"><svg viewBox="0 0 24 24" fill="#f59e0b" stroke="#b45309" stroke-width="1.5" stroke-linejoin="round"><path d="M12 3 2.5 20h19z"/><path d="M12 9v5M12 16.5v.5" stroke="#14263d" stroke-width="2.2" stroke-linecap="round"/></svg></button>
 <dialog id="reportDialog" aria-labelledby="reportTitle">
   <h2 id="reportTitle">Report</h2>
-  <p class="report-safety">Passengers, or when stopped. Reports are saved on this phone only for now and shown as unverified.</p>
+  <p class="report-safety">Drivers: park safely before reporting. Passengers may report during travel. Reports are unverified and saved only on this phone.</p>
   <div class="report-grid"></div>
   <p class="report-where" role="status"></p>
+  <label class="report-ack"><input type="checkbox" class="report-parked"><span class="report-ack-text"></span></label>
+  <button type="button" data-report-submit disabled>Save report on this phone</button>
   <button type="button" data-report-close>Cancel</button>
 </dialog>
 <dialog id="layersDialog" aria-labelledby="layersTitle">
@@ -68,7 +70,9 @@
 <dialog id="reportCard" aria-labelledby="reportCardTitle">
   <h2 id="reportCardTitle"></h2>
   <p class="report-meta"></p>
-  <div class="report-actions"><button type="button" data-vote="still">Still there</button><button type="button" data-vote="gone">Not there</button></div>
+  <p class="report-safety">Drivers: park safely before editing reports.</p>
+  <label class="report-ack"><input type="checkbox" class="report-parked"><span class="report-ack-text"></span></label>
+  <div class="report-actions"><button type="button" data-vote="still" disabled>Still there</button><button type="button" data-vote="gone" disabled>Not there</button></div>
   <button type="button" data-report-close>Close</button>
 </dialog>
 <div id="simbar" class="hide" aria-label="Demo drive speed"><span>Demo</span><button data-x="1">1×</button><button data-x="4">4×</button><button data-x="12">12×</button></div>
