@@ -112,7 +112,7 @@ async function routeFrom(kind, {origin, destination, stops = [], alternatives = 
     ? `&bearings=${encodeURIComponent(`${Math.round(((heading % 360) + 360) % 360)},45` + ';'.repeat(stops.length + 1))}` : '';
   const url = kind === 'mapbox'
     // Mapbox returns at most 1 alternative; annotations give per-segment congestion for the map and delay
-    ? `${SERVICES.mapbox.directions}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${alternatives ? 'true' : 'false'}&annotations=congestion,duration${headingParam}&access_token=${encodeURIComponent(SERVICES.mapbox.token)}`
+    ? `${SERVICES.mapbox.directions}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${alternatives ? 'true' : 'false'}&annotations=congestion,duration,maxspeed${headingParam}&access_token=${encodeURIComponent(SERVICES.mapbox.token)}`
     : `${SERVICES.router}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${altParam}${headingParam}`;
   const controller = new AbortController();
   let timedOut = false;
@@ -186,7 +186,51 @@ function withTraffic(route, raw) {
     else segs.push({fromM: route.cumM[i], toM: route.cumM[i + 1], level: levels[i]});
   }
   route.traffic = segs;
+  route.routeSigns = routeSigns(route, raw);
+  route.speedLimits = speedLimits(route, raw);
   return route;
+}
+
+// Traffic lights, stop/yield signs and railroad crossings Mapbox reports at intersections along the
+// route, already in our direction of travel. [{id, type, lat, lon, atM, direction:'matches', source:'route'}]
+// type uses the same names as road data: traffic_signals | stop | give_way | level_crossing.
+const FLAG_TYPES = [['traffic_signal', 'traffic_signals'], ['stop_sign', 'stop'], ['yield_sign', 'give_way'], ['railway_crossing', 'level_crossing']];
+function routeSigns(route, raw) {
+  const out = []; let prevSeg = 0, prevAt = 0;
+  for (const leg of raw.legs || []) for (const step of leg.steps || []) for (const x of step.intersections || []) {
+    const types = FLAG_TYPES.filter(([flag]) => x?.[flag] === true).map(([, type]) => type);
+    if (!types.length || !Array.isArray(x.location)) continue;
+    const loc = [x.location[1], x.location[0]];
+    if (!validPoint(loc)) continue;
+    let m; try { m = matchPosition(route, loc, {previousSegmentIndex: prevSeg, localWindow: 80, preferForward: true}); } catch { continue; }
+    if (!m || !(m.distanceM <= 25)) continue;
+    prevSeg = m.segmentIndex; const atM = Math.max(prevAt, m.alongM); prevAt = atM;
+    for (const type of types) out.push({id: `route:${type}:${loc[0].toFixed(6)},${loc[1].toFixed(6)}`, type, lat: loc[0], lon: loc[1], atM, direction: 'matches', source: 'route'});
+  }
+  return out;
+}
+// Posted speed limits along the route from Mapbox's maxspeed annotation, one value per geometry segment,
+// merged into runs [{fromM, toM, limit}] with limit in mph (null where unknown or no limit is posted).
+function speedLimits(route, raw) {
+  const vals = [];
+  for (const leg of raw.legs || []) for (const v of leg.annotation?.maxspeed || []) {
+    const n = Number(v?.speed);
+    vals.push(!v || v.unknown || v.none || !(n > 0) ? null : Math.round(v.unit === 'mph' ? n : n / 1.609344));
+  }
+  const n = route.cumM.length - 1, runs = [];
+  if (vals.length !== n) return [];
+  for (let i = 0; i < n; i++) {
+    const last = runs[runs.length - 1];
+    if (last && last.limit === vals[i]) last.toM = route.cumM[i + 1];
+    else runs.push({fromM: route.cumM[i], toM: route.cumM[i + 1], limit: vals[i]});
+  }
+  return runs.some(r => r.limit !== null) ? runs : [];
+}
+// The posted limit (mph) at a distance along the route, or null.
+export function routeLimitAt(route, alongM) {
+  if (!Array.isArray(route?.speedLimits) || !Number.isFinite(alongM)) return null;
+  const r = route.speedLimits.find(x => alongM >= x.fromM && alongM < x.toM);
+  return r ? r.limit : null;
 }
 
 export const provider = {route};
