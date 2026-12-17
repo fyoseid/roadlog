@@ -120,3 +120,34 @@ export function cueText(cue, destName) {
   const n = cue.then.step, nt = n.type === 'arrive' ? `arrive at ${destName || 'your destination'}` : stepText(n, destName);
   return `${head}, then ${nt.charAt(0).toLowerCase() + nt.slice(1)}`;
 }
+
+// ---- Route plans (Claude, engine): reverse, round trip, fastest/shortest labels ----
+// A plan is {origin:[lat,lon], destination:[lat,lon], stops:[[lat,lon],...]}.
+// Reverse: drive the same places backwards (stops in reverse order).
+export function reversePlan({origin, destination, stops = []}) {
+  return {origin: destination.slice(), destination: origin.slice(), stops: stops.slice().reverse().map(p => p.slice())};
+}
+// Round trip / out-and-back: go to the destination (and any stops) and come back to the start.
+// The destination becomes the last stop, so the whole loop is one route that keeps one-way rules.
+// Fails with code 'too_many_stops' when the loop would exceed the provider's stop limit.
+export function roundTripPlan({origin, destination, stops = []}) {
+  const all = [...stops.map(p => p.slice()), destination.slice()];
+  if (all.length > provider.MAX_STOPS) throw Object.assign(new Error(`A round trip can have at most ${provider.MAX_STOPS - 1} stops`), {code: 'too_many_stops'});
+  return {origin: origin.slice(), destination: origin.slice(), stops: all, roundTrip: true};
+}
+export async function planRoutes(plan, opts = {}) {
+  const set = await routes(plan.origin, plan.destination, {...opts, stops: plan.stops || []});
+  if (plan.roundTrip) { set.roundTrip = true; for (const r of set.routes) r.roundTrip = true; }
+  return labelRoutes(set);
+}
+// Marks the fastest and the shortest route of a set (route.labels), so the preview can say which is which.
+// One route can be both. Ties go to the earlier route.
+export function labelRoutes(set) {
+  const rs = set?.routes || [];
+  for (const r of rs) r.labels = [];
+  if (!rs.length) return set;
+  const pick = key => rs.reduce((b, r) => (r[key] < b[key] ? r : b), rs[0]);
+  pick('durationS').labels.push('fastest');
+  if (rs.length > 1) pick('distanceM').labels.push('shortest');
+  return set;
+}
