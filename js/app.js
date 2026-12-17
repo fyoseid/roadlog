@@ -33,7 +33,7 @@ const show = (id, on) => {
 const mv = createMapView('map');
 let markerSelector = null;
 loadMarkerSelector(roadInfo).then(select => { markerSelector = select; });
-const hudEl = {banner: $('banner'), arrow: $('arrow'), bdist: $('bdist'), binstr: $('binstr'), bthen: $('bthen'), spd: $('spd'), nleft: $('nleft'), nsub: $('nsub'), hud2: $('hud2')};
+const hudEl = {banner: $('banner'), arrow: $('arrow'), bdist: $('bdist'), binstr: $('binstr'), bthen: $('bthen'), blanes: $('blanes'), spd: $('spd'), nleft: $('nleft'), nsub: $('nsub'), hud2: $('hud2')};
 
 let me = null;
 const freshMe = () => me && Number.isFinite(me.t) && Date.now()-me.t>=-1000 && Date.now()-me.t< NAV.gpsLostS*1000 && me.acc>=0 && me.acc<=NAV.weakAccuracyM ? me : null;          // latest real GPS position

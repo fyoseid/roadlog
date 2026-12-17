@@ -26,6 +26,20 @@ function fail(code, message, cause) {
   return error;
 }
 
+// Lane guidance for a maneuver, from the lanes approaching its intersection (OSRM and Mapbox both send them
+// on steps[].intersections[0].lanes). [{dirs:['left'|'slight_left'|'straight'|...], valid:boolean}] left to right,
+// or null when there is nothing to choose (no lane data, or every lane works).
+const LANE_DIRS = new Set(['uturn', 'sharp_left', 'left', 'slight_left', 'straight', 'slight_right', 'right', 'sharp_right']);
+export function stepLanes(rawStep) {
+  const lanes = rawStep?.intersections?.[0]?.lanes;
+  if (!Array.isArray(lanes) || lanes.length < 2) return null;
+  const out = lanes.map(l => {
+    const dirs = (Array.isArray(l?.indications) ? l.indications : []).map(d => String(d).replaceAll(' ', '_')).map(d => d === 'none' ? 'straight' : d).filter(d => LANE_DIRS.has(d));
+    return {dirs: dirs.length ? [...new Set(dirs)] : ['straight'], valid: l?.valid === true};
+  });
+  const ok = out.filter(l => l.valid).length;
+  return ok > 0 && ok < out.length ? out : null;
+}
 function convertRoute(raw, index) {
   if (!Array.isArray(raw.geometry?.coordinates) || raw.geometry.coordinates.length < 2 ||
       !raw.geometry.coordinates.every(p => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90) ||
@@ -70,6 +84,7 @@ function convertRoute(raw, index) {
       name: s.name || '', ref: s.ref || '', destinations: s.destinations || '',
       exits: s.exits || '', roundaboutExit: Number.isFinite(m.exit) ? m.exit : null,
       bearingAfter: Number.isFinite(m.bearing_after) ? m.bearing_after : null,
+      lanes: stepLanes(s),
       // Temporary compatibility aliases for the existing app and voice helpers.
       at: atM, dist: Number(s.distance) || 0, dur: Number(s.duration) || 0,
       mod: rawModifier, exit: m.exit, bearing: m.bearing_after,

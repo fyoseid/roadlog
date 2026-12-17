@@ -19,6 +19,16 @@ const demoChip = '<span class="chip">Demo drive</span>';
 
 // ---- turn arrows ----
 const ANG = {'sharp_left': -135, 'left': -90, 'slight_left': -40, 'straight': 0, 'slight_right': 40, 'right': 90, 'sharp_right': 135};
+// Lane arrows for the next maneuver: lanes that work for the route are bright, the others dim.
+export function laneRow(lanes) {
+  if (!Array.isArray(lanes) || lanes.length < 2) return '';
+  const st = 'stroke="currentColor" stroke-width="4.5" fill="none" stroke-linecap="round" stroke-linejoin="round"';
+  const one = d => d === 'uturn' ? `<path d="M30 42V18a8 8 0 0 0-16 0v10" ${st}/><path d="M8 23l6 6 6-6" ${st}/>`
+    : `<g transform="rotate(${ANG[d] ?? 0} 24 26)"><path d="M24 43V10M13 21 24 10l11 11" ${st}/></g>`;
+  const ok = lanes.filter(l => l.valid).length;
+  return `<span class="sr-only">Use ${ok === 1 ? 'the highlighted lane' : 'one of the ' + ok + ' highlighted lanes'}</span>` +
+    lanes.map(l => `<span class="lane${l.valid ? ' ok' : ''}" aria-hidden="true"><svg viewBox="0 0 48 48">${l.dirs.slice(0, 2).map(one).join('')}</svg></span>`).join('');
+}
 export function arrowSvg(s) {
   const st = 'stroke="#fff" stroke-width="4.5" fill="none" stroke-linecap="round" stroke-linejoin="round"';
   if (!s || s.type === 'arrive' || s.type === 'waypoint') return `<circle cx="24" cy="19" r="9" ${st}/><path d="M24 28v14" ${st}/>`;
@@ -171,6 +181,12 @@ export function hud(el, {model, live, demo, simX, hist, destName}) {
   el.arrow.innerHTML = step ? arrowSvg(step) : '';
   el.bdist.textContent = live_ && cur?.distanceM != null ? f.dist(cur.distanceM, true) : (HOLD[model.availability] ?? '');
   el.binstr.textContent = model.availability === 'off_route' ? 'Finding a new route' : step ? stepText(step, destName) : '';
+  // Lane guidance when approaching a maneuver that has lane data
+  if (el.blanes) {
+    const html = live_ && step?.lanes && cur?.distanceM != null && cur.distanceM <= 1000 ? laneRow(step.lanes) : '';
+    if (el.blanes.innerHTML !== html) el.blanes.innerHTML = html;
+    el.blanes.classList.toggle('hide', !html);
+  }
   // "Then" line only when the following maneuver comes soon after the current one
   if (live_ && fol && cur?.distanceM != null && fol.distanceM != null && fol.distanceM - cur.distanceM < 400) {
     el.bthen.innerHTML = `Then <svg viewBox="0 0 48 48">${arrowSvg(fol.step)}</svg> ${f.esc(stepText(fol.step, destName))}`; el.bthen.classList.remove('hide');
