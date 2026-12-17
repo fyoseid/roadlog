@@ -183,3 +183,48 @@ test('map uses refreshed runs ahead, clips overshoot and falls back when before 
  assert.match(trafficLegend(route,100),/Heavy/);
  assert.equal(trafficLegend({...route,liveTraffic:{...route.liveTraffic,traffic:[]}},100),'');
 });
+
+import {normalizeAvoid,sameAvoid,readAvoid,saveAvoid,toggleAvoid,avoidOptions,avoidNotice,respectsAvoid,preview} from '../js/ui.js';
+test('avoid preferences persist in canonical order and invalid storage is harmless',()=>{
+ const previous=globalThis.localStorage, data=new Map();
+ globalThis.localStorage={getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)};
+ try{
+  assert.deepEqual(readAvoid(),[]);
+  assert.deepEqual(saveAvoid(['ferry','toll','toll','invalid']),['toll','ferry']);
+  assert.deepEqual(readAvoid(),['toll','ferry']);
+  assert.deepEqual(toggleAvoid(readAvoid(),'motorway'),['motorway','toll','ferry']);
+  assert.deepEqual(toggleAvoid(readAvoid(),'toll'),['motorway','ferry']);
+  assert.deepEqual(toggleAvoid(readAvoid(),'constructor'),['motorway','ferry']);
+  data.set('roadlog.routeAvoid.v1','broken'); assert.deepEqual(readAvoid(),[]);
+  globalThis.localStorage={getItem(){throw Error('blocked')},setItem(){throw Error('blocked')}};
+  assert.deepEqual(readAvoid(),[]);assert.deepEqual(saveAvoid(['toll']),['toll']);
+ }finally{globalThis.localStorage=previous;}
+});
+test('avoid toggles are accessible and preview is gated on engine support',()=>{
+ const html=avoidOptions(['toll']);
+ assert.match(html,/data-avoid="motorway" aria-pressed="false"/);
+ assert.match(html,/data-avoid="toll" aria-pressed="true"/);
+ assert.match(html,/data-avoid="ferry" aria-pressed="false"/);
+ const args={dest:{name:'Place',lat:39,lon:-94},route:null};
+ assert.doesNotMatch(preview(args),/Avoid on this route/);
+ assert.match(preview({...args,avoid:['toll']}),/Avoid on this route/);
+});
+test('avoid warnings distinguish provider fallback, relaxed route, partial and applied choices',()=>{
+ assert.equal(avoidNotice({avoidRequested:[],avoid:[]}), '');
+ assert.equal(avoidNotice({avoidRequested:['toll'],avoid:['toll']}),'');
+ assert.match(avoidNotice({avoidRequested:['toll'],avoid:[]}),/need live traffic service/);
+ assert.match(avoidNotice({avoidRequested:['toll','ferry'],avoid:[],avoidRelaxed:true}),/may use tolls, ferries/);
+ assert.match(avoidNotice({avoidRequested:['toll','ferry'],avoid:['toll']}),/may use ferries/);
+ const route={duration:90,distance:200,avoidRequested:['toll'],avoid:[]};
+ assert.match(preview({dest:{name:'Place'},route,avoid:['toll']}),/avoid-warning.*need live traffic service/);
+});
+test('traffic offers must retain and apply all requested avoid choices',()=>{
+ assert.equal(sameAvoid(['ferry','toll'],['toll','ferry']),true);
+ assert.equal(sameAvoid(['toll'],undefined),false);
+ assert.equal(respectsAvoid({avoidRequested:['toll'],avoid:['toll']},['toll']),true);
+ assert.equal(respectsAvoid({avoidRequested:['toll'],avoid:[],avoidRelaxed:true},['toll']),false);
+ assert.equal(respectsAvoid({avoidRequested:['toll'],avoid:[]},['toll']),false);
+ assert.equal(respectsAvoid({avoidRequested:[],avoid:[]},['toll']),false);
+ assert.equal(respectsAvoid({},[]),true);
+ assert.deepEqual(normalizeAvoid('toll'),[]);
+});

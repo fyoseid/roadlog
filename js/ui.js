@@ -40,8 +40,48 @@ export function editStops(stops, action, index, point) {
 export function stopEditor(stops, adding=false) {
   return `<div class="stop-editor"><h3>Stops (${stops.length}/8)</h3>${stops.length?`<ol>${stops.map((p,i)=>`<li><div><b>Stop ${i+1}</b><small>${p[0].toFixed(5)}, ${p[1].toFixed(5)}</small></div><button data-act="stop-up" data-index="${i}" aria-label="Move stop ${i+1} up" ${i===0?'disabled':''}>↑</button><button data-act="stop-down" data-index="${i}" aria-label="Move stop ${i+1} down" ${i===stops.length-1?'disabled':''}>↓</button><button data-act="stop-remove" data-index="${i}" aria-label="Remove stop ${i+1}">×</button></li>`).join('')}</ol>`:''}<button class="ghost" data-act="${adding?'stop-cancel':'stop-add'}" ${!adding&&stops.length>=8?'disabled':''}>${adding?'Cancel map selection':'+ Add stop on map'}</button>${adding?'<p class="fine">Tap the map to add a stop.</p>':''}</div>`;
 }
+// Avoid preferences are only requests; the provider must echo what it actually applied.
+const AVOID_LABELS = {motorway:'highways',toll:'tolls',ferry:'ferries'};
+export function normalizeAvoid(value) {
+  return Array.isArray(value) ? Object.keys(AVOID_LABELS).filter(k=>value.includes(k)) : [];
+}
+export function sameAvoid(a,b) {
+  const x=normalizeAvoid(a), y=normalizeAvoid(b);
+  return x.length===y.length && x.every((k,i)=>k===y[i]);
+}
+const AVOID_KEY='roadlog.routeAvoid.v1';
+export function readAvoid() {
+  try { return normalizeAvoid(JSON.parse(localStorage.getItem(AVOID_KEY))); } catch { return []; }
+}
+export function saveAvoid(value) {
+  const next=normalizeAvoid(value);
+  try { localStorage.setItem(AVOID_KEY,JSON.stringify(next)); } catch {}
+  return next;
+}
+export function toggleAvoid(value,key) {
+  const next=normalizeAvoid(value);
+  if(!Object.hasOwn(AVOID_LABELS,key))return next;
+  return saveAvoid(next.includes(key)?next.filter(k=>k!==key):[...next,key]);
+}
+export function avoidOptions(value) {
+  const selected=normalizeAvoid(value);
+  return `<fieldset class="avoid-options"><legend>Avoid on this route</legend>${Object.entries(AVOID_LABELS).map(([key,label])=>`<button type="button" data-act="avoid-toggle" data-avoid="${key}" aria-pressed="${selected.includes(key)}">${label[0].toUpperCase()+label.slice(1)}</button>`).join('')}</fieldset>`;
+}
+export function avoidNotice(route) {
+  const wanted=normalizeAvoid(route?.avoidRequested), applied=normalizeAvoid(route?.avoid);
+  if(!wanted.length)return '';
+  const missing=wanted.filter(k=>!applied.includes(k)).map(k=>AVOID_LABELS[k]).join(', ');
+  if(route.avoidRelaxed)return 'No route found with your avoid options; this route may use '+wanted.map(k=>AVOID_LABELS[k]).join(', ')+'.';
+  if(!applied.length)return 'Avoid options need live traffic service; showing the normal route.';
+  if(missing)return 'Avoid options not fully applied; this route may use '+missing+'.';
+  return '';
+}
+// Do not offer a faster route that silently abandons requested avoidance.
+export function respectsAvoid(route,wanted) {
+  return sameAvoid(route?.avoidRequested,wanted) && sameAvoid(route?.avoid,wanted) && !route?.avoidRelaxed;
+}
 // ---- destination preview: current route estimate, then personal history ----
-export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, hist, pattern, demoHere, error, saved, fromM, stops=null, addingStop=false}) {
+export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, hist, pattern, demoHere, error, saved, fromM, stops=null, addingStop=false, avoid=null}) {
   let top;
   if (error) top = `<p class="muted" style="margin-top:12px">${f.esc(error)}</p><div class="btns"><button class="ghost" data-act="retry">Try again</button></div>`;
   else if (!route) top = '<div class="big" style="margin-top:12px"><span class="t num" style="color:#a7b1af">…</span><span class="e">Finding the best route</span></div>';
@@ -49,7 +89,7 @@ export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, 
     <div class="big"><span class="t num">${f.dur(route.duration)}</span><span class="d num">${f.dist(route.distance)}</span><span class="e">Arrive ${f.time(Date.now() + route.duration * 1000)}</span></div>
     ${route.summary ? `<div class="via">via ${f.esc(route.summary)}</div>` : ''}
     ${routes.length > 1 ? `<div class="alts" role="radiogroup" aria-label="Routes">${routes.map((r, i) => `<button class="alt${i === sel ? ' on' : ''}" data-route="${i}" role="radio" aria-checked="${i === sel}"><b class="num">${f.dur(r.durationS)}</b><span class="num">${f.dist(r.distanceM)}</span><small>${i === 0 ? 'Fastest · ' : ''}${f.esc(r.summary || 'Route ' + (i + 1))}</small></button>`).join('')}</div>` : ''}
-    ${trafficPreview(route)}`;
+    ${trafficPreview(route)}${avoidNotice(route)?`<p class="avoid-warning" role="status">${f.esc(avoidNotice(route))}</p>`:''}`;
 
   let mem;
   if (!hist) mem = `<div class="block"><h3>Your history here</h3><p class="muted">First time here. Finish this drive and Roadlog will remember it, so next time you can compare.</p>${demoHere ? `<p class="fine">${demoHere} demo drive${demoHere > 1 ? 's' : ''} here, not counted.</p>` : ''}</div>`;
@@ -73,7 +113,7 @@ export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, 
   const back = dest.fromList ? '<button class="iconbtn" data-act="back" aria-label="Back to results"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' : '';
   return `<button class="grab" type="button" aria-label="Swipe up to expand or down to collapse"></button><div class="head">${back}<div style="flex:1"><h2>${f.esc(dest.name)}</h2>${meta ? `<p class="sub">${f.esc(meta)}</p>` : ''}<p class="sub">${f.esc(placeAddress(dest))}</p>
       ${dest.status ? `<p class="sub"><em class="${dest.status.open ? 'op' : 'cl'}" style="font-style:normal;font-weight:600">${f.esc(dest.status.text)}</em></p>` : ''}</div>
-    <button class="iconbtn" data-act="save" aria-label="${saved ? 'Edit saved location' : 'Save and name this place'}" title="${saved?'Edit saved location':'Save location'}">${starIcon(saved)}</button>${closeBtn}</div>${stops===null?'':stopEditor(stops,addingStop)}${top}${btns}${mem}`;
+    <button class="iconbtn" data-act="save" aria-label="${saved ? 'Edit saved location' : 'Save and name this place'}" title="${saved?'Edit saved location':'Save location'}">${starIcon(saved)}</button>${closeBtn}</div>${stops===null?'':stopEditor(stops,addingStop)}${avoid===null?'':avoidOptions(avoid)}${top}${btns}${mem}`;
 }
 
 // Load the optional Claude engine only when a real drive has a traffic-aware
