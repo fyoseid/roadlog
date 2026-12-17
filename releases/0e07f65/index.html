@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14263d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Roadlog</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="map" aria-label="Map"></div>
+<button id="searchBackdrop" class="hide" type="button" aria-label="Dismiss search menu" tabindex="-1"></button>
+
+<div id="top">
+  <div id="searchbox">
+    <svg id="logo" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="#14263d"/><path d="M11 25 L15 7 h2 l4 18" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/><path d="M16 11v2.5M16 16v2.5M16 21v2" stroke="#ff6b4a" stroke-width="2.2" stroke-linecap="round"/></svg>
+    <input id="q" type="search" placeholder="Where to?" autocomplete="off" enterkeyhint="search" aria-label="Search for a destination" aria-controls="results" aria-expanded="false">
+    <button id="clear" class="iconbtn hide" aria-label="Clear search"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
+    <button id="closeSearch" class="iconbtn hide" aria-label="Close search menu" title="Close search menu">Done</button>
+  </div>
+  <div id="results" class="hide" aria-label="Search results"></div>
+  <div id="buildVersion" class="build-version">Build 0e07f65</div>
+</div>
+
+<div id="fabs">
+  <button class="fab" id="savedbtn" aria-label="Save or view places" title="Saved places"><svg viewBox="0 0 24 24" fill="#8b5cf6" stroke="#7144d0" stroke-width="1.5"><path d="M6 4h12v17l-6-4-6 4z"/></svg></button>
+  <button class="fab" id="tripsbtn" aria-label="Trips and driving stats" title="Trips"><svg viewBox="0 0 24 24" fill="none" stroke="#14263d" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg></button>
+  <button class="fab" id="locbtn" aria-label="Show my location" title="My location"><svg viewBox="0 0 24 24" fill="none" stroke="#1f7cf2" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+</div>
+
+<section id="list" class="sheet hide" aria-live="polite"></section>
+<section id="preview" class="sheet hide" aria-live="polite"></section>
+<button id="areabtn" class="hide">Search this area</button>
+<section id="trips" class="sheet hide"></section>
+<section id="report" class="sheet hide"></section>
+
+<div id="banner" class="hide" aria-live="polite">
+  <div class="main"><svg id="arrow" viewBox="0 0 48 48" aria-hidden="true"></svg><div><div class="dist num" id="bdist"></div><div class="instr" id="binstr"></div></div></div>
+  <div class="then hide" id="bthen"></div>
+  <button id="turnToggle" type="button" aria-expanded="false" aria-controls="turnPanel"><span>Upcoming turns</span><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  <section id="turnPanel" class="hide" aria-label="Upcoming route directions"><ol id="turnRows"></ol></section>
+</div>
+<div id="compass" class="map-compass" title="North-up map; travel heading when available" aria-label="Map compass"><svg viewBox="0 0 40 40" aria-hidden="true"><text x="20" y="9" text-anchor="middle" font-size="8" font-weight="bold" fill="#64748b">N</text><path d="M20 11 26 26 20 23 14 26Z" fill="#e2555c"/><path d="M20 29 14 26 20 23 26 26Z" fill="#64748b"/></svg><span id="headinglabel">N</span></div>
+<div id="road-sign-legend" class="hide">Mapped road signs · not live</div>
+<button class="fab hide" id="recenter" aria-label="Re-center on my car"><svg viewBox="0 0 24 24" fill="#14263d"><path d="M12 2 4.5 20.3l.7.7L12 18l6.8 3 .7-.7z"/></svg></button>
+<button class="fab hide" id="mute" aria-label="Mute voice"></button>
+<div id="simbar" class="hide" aria-label="Demo drive speed"><span>Demo</span><button data-x="1">1×</button><button data-x="4">4×</button><button data-x="12">12×</button></div>
+<section id="navbar" class="hide">
+  <div class="r1">
+    <div class="speed-cluster"><div id="speed" aria-label="Current speed"><b class="num" id="spd">–</b><small>mph</small></div><div id="limit" aria-label="Mapped speed limit" title="Mapped speed limit; follow posted signs"><small>MAP LIMIT</small><b id="limitval" class="num">–</b><small>MPH</small></div></div>
+    <div id="eta"><div class="t num" id="nleft"></div><div class="s num" id="nsub"></div></div>
+    <button id="endbtn">End</button>
+  </div>
+  <div id="roadSignPanel" aria-label="Upcoming mapped road signs"></div>
+  <div id="trafficDelay" class="hide fine" role="status"></div>
+  <div id="trafficLegend" class="hide"></div>
+  <div id="trafficOffer" class="hide" role="status"><strong id="trafficOfferText"></strong><div><button id="trafficSwitch" type="button">Switch</button><button id="trafficKeep" type="button">Keep</button></div></div>
+  <div id="hud2"></div>
+  <div id="routeinfo" class="hide" role="status"></div>
+  <div id="gpsnote" class="hide" role="status"></div>
+</section>
+
+<div id="saveDialog" class="hide" role="dialog" aria-modal="true" aria-labelledby="saveHeading"><form id="saveForm" class="box"><h2 id="saveHeading">Save a place</h2><p id="saveAddress" class="sub"></p><label id="saveLabel" for="saveName">Location name</label><input id="saveName" maxlength="80" required placeholder="Home, Work, Favorite spot…"><div class="btns"><button class="primary" id="saveSubmit" type="submit">Save location</button><button class="ghost" type="button" id="saveCancel">Cancel</button></div><button class="link danger hide" type="button" id="saveRemove">Remove saved place</button></form></div>
+<div id="modal" class="hide"><div class="box">
+  <h2>Before you drive</h2>
+  <p>Roadlog remembers each trip you finish: how long it took, the distance, and the top speed your phone's GPS measured.</p>
+  <p>Those numbers are a record, not a target. Set your destination before you start moving, keep your eyes on the road, and stick to the speed limit. GPS speed can be off by a few mph. Mapped speed limits, traffic signals and stop signs can be incomplete or outdated; always follow the posted signs and actual signals.</p>
+  <p>Your trips are saved only on this phone, in this browser.</p>
+  <div class="btns"><button class="primary" id="okmodal">Got it</button></div>
+</div></div>
+<div id="toast" class="hide" role="status"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
