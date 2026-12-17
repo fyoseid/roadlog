@@ -47,3 +47,11 @@ test('road-data signs win where both report the same spot; OSRM routes change no
   const plain = roadSignView({road, tracker: {ahead: () => []}, fix: {lat: 39 + 800 * M, lon: -94, acc: 5}, state: {gps: 'ok', routeState: 'on_route', alongM: 800}, route: {}});
   assert.equal(plain.mapSigns.length, 1); assert.equal(plain.status.state, 'ok');
 });
+test('demo drives show the route\'s own signs and limit, without road-data lookups', async () => {
+  const r = (await mapboxRoute()).set.routes[0];
+  const road = {current: () => { throw Error('no road lookups in demo'); }, signsNear: () => { throw Error('no'); }};
+  const v = roadSignView({road, tracker: null, fix: {lat: 39 + 300 * M, lon: -94, acc: 5}, state: {gps: 'ok', routeState: 'on_route', alongM: 300}, demo: true, route: r});
+  assert.deepEqual(v.upcoming.map(s => [s.type, s.distM]), [['traffic_signals', 200]]);
+  assert.equal(v.mapSigns.length, 4); assert.equal(v.limit, 35);
+  assert.equal(roadSignView({road, fix: {lat: 39, lon: -94}, state: {alongM: 0}, demo: true, route: {}}).status.state, 'demo');   // OSRM route: as before
+});
