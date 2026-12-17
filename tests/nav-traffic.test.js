@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import {route as providerRoute, trafficConfigured} from '../js/nav/provider.js';
 import {trafficAhead, createTrafficMonitor} from '../js/nav/traffic.js';
 import {SERVICES} from '../js/config.js';
+// These tests check the no-traffic (OSRM) path; traffic tests set a token themselves.
+SERVICES.mapbox.token = '';
 
 const M = 1 / 111195;
 const P = k => [-94, 39 + k * M];

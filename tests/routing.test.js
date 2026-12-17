@@ -2,6 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {routes, route, stepText} from '../js/routing.js';
+import {SERVICES as __S} from '../js/config.js';
+// These tests check the no-traffic (OSRM) path; traffic tests set a token themselves.
+__S.mapbox.token = '';
 
 const M = 1 / 111195;
 const line = (n, stepM, lon = -75) => Array.from({length: n}, (_, k) => [lon, 40 + k * stepM * M]);
