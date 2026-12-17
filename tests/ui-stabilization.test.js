@@ -106,8 +106,8 @@ test('ordered map stops can be added, moved and removed without mutating input',
 import {trafficPreview,trafficDelayText} from '../js/ui.js';
 import {trafficParts,trafficGeometry} from '../js/mapview.js';
 test('traffic UI is hidden for OSRM/demo/unreliable GPS and labels estimates only',()=>{
- const route={trafficAware:true,durationTypicalS:300,trafficDelayS:122}, state={gps:'ok',routeState:'on_route'},data={available:true,delayS:61};
- assert.match(trafficPreview(route),/Live traffic \(Mapbox\).*Typical.*\+3 min/);
+ const route={trafficAware:true,durationS:422,durationTypicalS:300,trafficDelayS:122}, state={gps:'ok',routeState:'on_route'},data={available:true,delayS:61};
+ assert.match(trafficPreview(route),/Live traffic \(Mapbox\).*Typical.*\+2 min/);
  assert.doesNotMatch(trafficPreview({...route,trafficAware:false}),/Live traffic \(Mapbox\)/);
  assert.match(trafficDelayText(route,state,data,false,120000),/\+2 min traffic estimate · 2 min old/);
  assert.equal(trafficDelayText(route,state,data,true),'');
@@ -151,4 +151,35 @@ test('traffic monitor ignores demo, ended drives and fallback while module loads
  drive.route={trafficAware:true};
  assert.equal(await ensureTrafficMonitor(drive,()=>active,()=>Promise.reject(Error('module unavailable'))),false);
  assert.equal(await ensureTrafficMonitor(drive,()=>active,async()=>({createTrafficMonitor:()=>({checked(){}})})),true);
+});
+
+import {refreshCheckedTraffic,trafficSnapshot,trafficLegend} from '../js/ui.js';
+test('preview traffic delay reconciles displayed total and typical ETA rounding',()=>{
+ const r={trafficAware:true,duration:611,durationTypicalS:481,trafficDelayS:130};
+ assert.match(trafficPreview(r),/Typical 8 min · \+2 min traffic/);
+ assert.match(trafficPreview({...r,duration:31,durationTypicalS:12,trafficDelayS:19}),/Typical 1 min · \+0 min traffic/);
+ assert.match(trafficPreview({...r,duration:420,trafficDelayS:0}),/Typical 8 min · 1 min faster than typical/);
+ assert.match(trafficPreview({...r,durationTypicalS:null}),/Delay unavailable/);
+ assert.match(trafficPreview({...r,trafficDelayS:null}),/Delay unavailable/);
+ assert.match(trafficPreview({...r,duration:3601,durationTypicalS:3490,trafficDelayS:111}),/Typical 58 min · \+2 min traffic/);
+});
+test('refresh integration is optional, rejects nontraffic and mismatched stops, preserves original route',()=>{
+ const route={trafficAware:true}, state={alongM:50}, stops=[[39,-94]], correct={stops}, wrong={stops:[]};
+ let calls=0;const api={refreshTraffic:(r,s,set)=>{calls++;assert.equal(r,route);assert.equal(s,state);assert.deepEqual(set.routes,[correct]);return true;}};
+ assert.equal(refreshCheckedTraffic({},route,state,{trafficAware:true,routes:[correct]},stops),false);
+ assert.equal(refreshCheckedTraffic(api,route,state,{trafficAware:false,routes:[correct]},stops),false);
+ assert.equal(refreshCheckedTraffic(api,route,state,{trafficAware:true,routes:[wrong]},stops),false);
+ assert.equal(refreshCheckedTraffic(api,route,state,{trafficAware:true,routes:[wrong,correct]},stops),true);
+ assert.equal(calls,1);
+});
+test('map uses refreshed runs ahead, clips overshoot and falls back when before refreshed segment',()=>{
+ const route={trafficAware:true,coords:[[39,-94],[39.001,-94],[39.002,-94]],cum:[0,100,200],
+  traffic:[{fromM:0,toM:200,level:'low'}],liveTraffic:{at:1000,alongM:100,traffic:[{fromM:100,toM:240,level:'heavy'}]}};
+ assert.equal(trafficSnapshot(route,100),route.liveTraffic);
+ assert.equal(trafficSnapshot(route,49),null);
+ assert.equal(trafficParts(route,49)[0].level,'low');
+ const [fresh]=trafficParts(route,100);assert.equal(fresh.level,'heavy');assert.equal(fresh.toM,200);
+ assert.deepEqual(trafficGeometry(route,fresh,150),[[39.0015,-94],[39.002,-94]]);
+ assert.match(trafficLegend(route,100),/Heavy/);
+ assert.equal(trafficLegend({...route,liveTraffic:{...route.liveTraffic,traffic:[]}},100),'');
 });

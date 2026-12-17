@@ -529,9 +529,9 @@ function validOffer(d, offer) {
 function updateTraffic(d) {
   const ready=trafficReady(d);
   const data=ready&&d.trafficApi?d.trafficApi.trafficAhead(d.route,d.latestState):null;
-  const label=ui.trafficDelayText(d?.route,d?.latestState,data,d?.demo,Date.now()-(d?.trafficAt??Date.now()));
+  const label=ui.trafficDelayText(d?.route,d?.latestState,data,d?.demo,Date.now()-(ui.trafficSnapshot(d?.route,d?.latestState?.alongM)?.at??d?.trafficAt??Date.now()));
   $('trafficDelay').textContent=label;show('trafficDelay',!!label);
-  const legend=ready?ui.trafficLegend(d.route):'';if($('trafficLegend').innerHTML!==legend)$('trafficLegend').innerHTML=legend;show('trafficLegend',!!legend);
+  const legend=ready?ui.trafficLegend(d.route,d.latestState.alongM):'';if($('trafficLegend').innerHTML!==legend)$('trafficLegend').innerHTML=legend;show('trafficLegend',!!legend);
   if(d?.trafficOffer&&!validOffer(d,d.trafficOffer)){d.monitor?.decline(Date.now());clearTrafficOffer(d);}
   if(!ready&&d?.trafficCtl)d.trafficCtl.abort();
 }
@@ -543,6 +543,12 @@ async function checkTraffic(d,p,heading) {
     const set=await routing.routes(p,[dest.lat,dest.lon],{alternatives:true,heading,stops,signal:ctl.signal,tries:1});
     const context={original,from:p,stops,at:started};
     if(ctl.signal.aborted||!validOffer(d,context))return;
+    // Refresh the current route only after the same stale-response guards as offers.
+    // Older engine snapshots have no refresh capability; preserve their behavior.
+    if(ui.refreshCheckedTraffic(d.trafficApi,original,d.latestState,set,stops)){
+      mv.refreshTraffic(original,d.latestState.alongM);
+      updateTraffic(d);
+    }
     const offer=d.monitor.evaluate(original,d.latestState,set);
     if(!offer?.route?.trafficAware||!ui.sameStops(stops,offer.route.stops??[]))return;
     d.trafficOffer={...context,offer,set};

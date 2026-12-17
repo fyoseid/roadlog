@@ -92,14 +92,28 @@ export function ensureTrafficMonitor(drive, isCurrent, load=()=>import('./nav/tr
   drive.trafficLoad=pending;
   return pending;
 }
+// Use the same minute rounding and one-minute minimum as the main ETA.
+const previewMinutes = seconds => Number.isFinite(seconds) && seconds>=0 ? Math.max(1,Math.round(seconds/60)) : null;
+export function trafficSnapshot(route, alongM) {
+  const live=route?.liveTraffic;
+  return live && Number.isFinite(alongM) && alongM>=live.alongM-50 ? live : null;
+}
+export function refreshCheckedTraffic(api, route, state, set, stops) {
+  if(typeof api?.refreshTraffic!=='function'||!set?.trafficAware||!Array.isArray(set.routes))return false;
+  const routes=set.routes.filter(r=>r&&sameStops(stops,r.stops??[]));
+  return !!routes.length&&api.refreshTraffic(route,state,{...set,routes})===true;
+}
 export function trafficPreview(route) {
   if(!route?.trafficAware) return '<p class="fine">Estimate without live traffic.</p>';
   const typical=Number.isFinite(route.durationTypicalS)?' · Typical '+f.dur(route.durationTypicalS):'';
-  const delay=Number.isFinite(route.trafficDelayS)?' · +'+Math.ceil(Math.max(0,route.trafficDelayS)/60)+' min traffic':' · Delay unavailable';
+  const totalMin=previewMinutes(route.duration ?? route.durationS), typicalMin=previewMinutes(route.durationTypicalS);
+  const difference=totalMin!==null&&typicalMin!==null?totalMin-typicalMin:null;
+  const delay=Number.isFinite(route.trafficDelayS)&&difference!==null
+    ?(difference>=0?' · +'+difference+' min traffic':' · '+(-difference)+' min faster than typical'):' · Delay unavailable';
   return `<p class="fine">Live traffic (Mapbox) estimate${typical}${delay}</p>${trafficLegend(route)}`;
 }
-export function trafficLegend(route) {
-  return route?.trafficAware&&route.traffic?.length?'<div class="traffic-legend" aria-label="Mapped traffic congestion"><span class="traffic-low">Free</span><span class="traffic-moderate">Moderate</span><span class="traffic-heavy">Heavy</span><span class="traffic-severe">Severe</span><span class="traffic-unknown">Unknown</span></div>':'';
+export function trafficLegend(route, alongM) {
+  return route?.trafficAware&&(trafficSnapshot(route,alongM)?.traffic??route.traffic)?.length?'<div class="traffic-legend" aria-label="Mapped traffic congestion"><span class="traffic-low">Free</span><span class="traffic-moderate">Moderate</span><span class="traffic-heavy">Heavy</span><span class="traffic-severe">Severe</span><span class="traffic-unknown">Unknown</span></div>':'';
 }
 export function trafficDelayText(route, state, data, demo=false, ageMs=0) {
   if(demo||!route?.trafficAware||state?.gps!=='ok'||state?.routeState!=='on_route'||!data?.available) return '';
