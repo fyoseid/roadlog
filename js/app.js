@@ -6,7 +6,7 @@ import * as roadInfo from './roadinfo.js';
 import {roadSignView,roadSignPanel} from './road-sign-ui.js';
 import {installSheetGestures} from './sheets.js';
 import * as store from './store.js';
-import {destinationStats, timePattern, lifetime, near} from './stats.js';
+import {destinationStats, timePattern, lifetime, near, predictTrip} from './stats.js';
 import * as routing from './routing.js';
 import * as provider from './nav/provider.js';
 import {createRerouteGate, rerouteDecision} from './reroute.js';
@@ -320,10 +320,12 @@ function startPoint() {
 }
 function renderPreview(extra = {}) {
   const sp = routeOrigin || startPoint();
-  const hist = destinationStats(store.byKind('real'), dest.lat, dest.lon);
+  const realTrips=store.byKind('real');
+  const hist = destinationStats(realTrips, dest.lat, dest.lon);
+  const prediction=route?predictTrip(realTrips,dest.lat,dest.lon,new Date(),route.durationS):null;
   const demoHere = store.byKind('demo').filter(t => near(t, dest.lat, dest.lon)).length;
   const from = freshMe() ? hav([me.lat, me.lon], [dest.lat, dest.lon]) : null;
-  $('preview').innerHTML = ui.preview({dest, route, routes: routeSet?.routes || [], sel: routeSel, startReal: sp.real || !!freshMe(), hist, pattern: timePattern(hist), demoHere, saved: places.isSaved(dest), fromM: from,
+  $('preview').innerHTML = ui.preview({dest, route, routes: routeSet?.routes || [], sel: routeSel, startReal: sp.real || !!freshMe(), hist, pattern: timePattern(hist), prediction, demoHere, saved: places.isSaved(dest), fromM: from,
     gpsNote: sp.real ? '' : sp.manual ? 'This route starts from the point you picked. Turn on location to navigate for real.' : (gpsDenied ? 'Location is off, so this route starts from the middle of the map. Long-press the map to pick your start, or turn on location to navigate.' : 'Waiting for your location, so this route starts from the middle of the map.'), error: routeError, stops:supportsStops?plannedStops:null, addingStop, avoid:supportsAvoid?plannedAvoid:null, routeTemplate:activeRouteTemplate, ...extra});
   placeFabs();
 }
@@ -351,7 +353,7 @@ async function chooseDest(d, keepStops=false) {
     if (dest !== d || ctl.signal.aborted || routeReq!==ctl) return;
     if (!set.routes?.length || set.routes.some(r=>!ui.sameStops(requestedStops,r.stops??[]))) {routeError='Routing service did not preserve your stops. Try again.';renderPreview();return;}
     if (!ui.sameAvoid(requestedAvoid,set.avoidRequested) || set.routes.some(r=>!ui.sameAvoid(requestedAvoid,r.avoidRequested))) {routeError='Routing service did not preserve your avoid choices. Try again.';renderPreview();return;}
-    routeSet = set; selectRoute(0, true);
+    routeSet = routing.labelRoutes(set); selectRoute(0, true);
   } catch (e) {
     if (dest !== d || ctl.signal.aborted || routeReq!==ctl || e.code === 'aborted') return;
     routeError = e.code === 'no_route' ? 'No driving route found to this place.' : e.code === 'bad_response' ? 'The route service sent an answer Roadlog couldn\'t read.' : 'The route service isn\'t reachable right now.'; renderPreview();
