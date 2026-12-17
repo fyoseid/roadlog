@@ -183,3 +183,125 @@ test('map uses refreshed runs ahead, clips overshoot and falls back when before 
  assert.match(trafficLegend(route,100),/Heavy/);
  assert.equal(trafficLegend({...route,liveTraffic:{...route.liveTraffic,traffic:[]}},100),'');
 });
+
+import {normalizeAvoid,sameAvoid,readAvoid,saveAvoid,toggleAvoid,avoidOptions,avoidNotice,respectsAvoid,preview} from '../js/ui.js';
+test('avoid preferences persist in canonical order and invalid storage is harmless',()=>{
+ const previous=globalThis.localStorage, data=new Map();
+ globalThis.localStorage={getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)};
+ try{
+  assert.deepEqual(readAvoid(),[]);
+  assert.deepEqual(saveAvoid(['ferry','toll','toll','invalid']),['toll','ferry']);
+  assert.deepEqual(readAvoid(),['toll','ferry']);
+  assert.deepEqual(toggleAvoid(readAvoid(),'motorway'),['motorway','toll','ferry']);
+  assert.deepEqual(toggleAvoid(readAvoid(),'toll'),['motorway','ferry']);
+  assert.deepEqual(toggleAvoid(readAvoid(),'constructor'),['motorway','ferry']);
+  data.set('roadlog.routeAvoid.v1','broken'); assert.deepEqual(readAvoid(),[]);
+  globalThis.localStorage={getItem(){throw Error('blocked')},setItem(){throw Error('blocked')}};
+  assert.deepEqual(readAvoid(),[]);assert.deepEqual(saveAvoid(['toll']),['toll']);
+ }finally{globalThis.localStorage=previous;}
+});
+test('avoid toggles are accessible and preview is gated on engine support',()=>{
+ const html=avoidOptions(['toll']);
+ assert.match(html,/data-avoid="motorway" aria-pressed="false"/);
+ assert.match(html,/data-avoid="toll" aria-pressed="true"/);
+ assert.match(html,/data-avoid="ferry" aria-pressed="false"/);
+ const args={dest:{name:'Place',lat:39,lon:-94},route:null};
+ assert.doesNotMatch(preview(args),/Avoid on this route/);
+ assert.match(preview({...args,avoid:['toll']}),/Avoid on this route/);
+});
+test('avoid warnings distinguish provider fallback, relaxed route, partial and applied choices',()=>{
+ assert.equal(avoidNotice({avoidRequested:[],avoid:[]}), '');
+ assert.equal(avoidNotice({avoidRequested:['toll'],avoid:['toll']}),'');
+ assert.match(avoidNotice({avoidRequested:['toll'],avoid:[]}),/need live traffic service/);
+ assert.match(avoidNotice({avoidRequested:['toll','ferry'],avoid:[],avoidRelaxed:true}),/may use tolls, ferries/);
+ assert.match(avoidNotice({avoidRequested:['toll','ferry'],avoid:['toll']}),/may use ferries/);
+ const route={duration:90,distance:200,avoidRequested:['toll'],avoid:[]};
+ assert.match(preview({dest:{name:'Place'},route,avoid:['toll']}),/avoid-warning.*need live traffic service/);
+});
+test('traffic offers must retain and apply all requested avoid choices',()=>{
+ assert.equal(sameAvoid(['ferry','toll'],['toll','ferry']),true);
+ assert.equal(sameAvoid(['toll'],undefined),false);
+ assert.equal(respectsAvoid({avoidRequested:['toll'],avoid:['toll']},['toll']),true);
+ assert.equal(respectsAvoid({avoidRequested:['toll'],avoid:[],avoidRelaxed:true},['toll']),false);
+ assert.equal(respectsAvoid({avoidRequested:['toll'],avoid:[]},['toll']),false);
+ assert.equal(respectsAvoid({avoidRequested:[],avoid:[]},['toll']),false);
+ assert.equal(respectsAvoid({},[]),true);
+ assert.deepEqual(normalizeAvoid('toll'),[]);
+});
+
+import {savedRouteRows,routeTemplateControl,searchLive} from '../js/ui.js';
+test('custom route templates retain stop order and rename without touching places or trip storage',()=>{
+ const old=globalThis.localStorage,data=new Map();
+ globalThis.localStorage={getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)};
+ try{
+  const dest={id:'d',name:'Cafe',lat:39,lon:-94,sub:'Main St',hasStreet:true};
+  const stops=[[39.1,-94.1],[39.2,-94.2]];
+  assert.ok(places.saveNamed(dest,'Favorite cafe'));
+  const first=places.saveRoute({name:'  Saturday  ',dest,stops,origin:[1,2]});
+  assert.equal(first.name,'Saturday');
+  assert.deepEqual(first.stops,stops);
+  assert.equal('origin' in first,false);
+  stops.reverse();dest.name='Elsewhere';
+  assert.deepEqual(places.getSavedRoute(first.id).stops,[[39.1,-94.1],[39.2,-94.2]]);
+  assert.equal(places.getSavedRoute(first.id).dest.name,'Cafe');
+  const edited=places.saveRoute({id:first.id,name:'Sunday',dest,stops});
+  assert.equal(edited.id,first.id);assert.equal(places.savedRoutes().length,1);
+  assert.deepEqual(places.getSavedRoute(first.id).stops,stops);
+  assert.equal(places.getSavedRoute(first.id).name,'Sunday');
+  assert.equal(places.saved()[0].name,'Favorite cafe');
+  assert.equal(places.removeSavedRoute(first.id),true);
+  assert.equal(places.getSavedRoute(first.id),undefined);
+  assert.equal(places.saved().length,1);
+ }finally{globalThis.localStorage=old;}
+});
+test('custom route rejects invalid stops, stale IDs, and storage failures without dropping saved routes',()=>{
+ const old=globalThis.localStorage,data=new Map();
+ globalThis.localStorage={getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)};
+ try{
+  const dest={name:'Cafe',lat:39,lon:-94};
+  for(const stops of [null,[[91,0]],[[0,181]],[[0,NaN]],[[1,2,3]],Array(9).fill([0,0])])assert.equal(places.saveRoute({name:'Invalid',dest,stops}),null);
+  assert.equal(places.saveRoute({name:' ',dest,stops:[]}),null);
+  assert.equal(places.saveRoute({id:'missing',name:'Missing',dest,stops:[]}),null);
+  for(let i=0;i<50;i++)assert.ok(places.saveRoute({name:'Trip '+i,dest,stops:[]}));
+  assert.equal(places.saveRoute({name:'Too many',dest,stops:[]}),null);
+  assert.equal(places.savedRoutes().length,50);
+  const first=places.savedRoutes()[0];
+  globalThis.localStorage.setItem=()=>{throw Error('quota')};
+  assert.equal(places.saveRoute({...first,name:'New name'}),null);
+  assert.equal(places.removeSavedRoute(first.id),false);
+  assert.equal(places.getSavedRoute(first.id).name,first.name);
+  data.set('roadlog.routes.v1',JSON.stringify([null,{id:'broken',name:'Bad',dest,stops:[[NaN,0]]},first]));
+  assert.deepEqual(places.savedRoutes(),[first]);
+ }finally{globalThis.localStorage=old;}
+});
+test('saved route controls escape user names and never offer stops when engine unavailable',()=>{
+ const dest={name:'Cafe <test>',lat:39,lon:-94};
+ const r={id:'abc"def',name:'<Weekend>',dest,stops:[[39,-94]]};
+ assert.match(savedRouteRows([r]),/data-saved-route="abc&quot;def"/);
+ assert.match(savedRouteRows([r]),/&lt;Weekend&gt;.*1 stop · Cafe &lt;test&gt;/);
+ assert.match(routeTemplateControl(r),/Edit saved route · &lt;Weekend&gt;/);
+ assert.match(searchHome({cats:[],saved:[],recent:[],tripsAt:()=>0,savedRoutes:[r]}),/Saved routes/);
+ assert.doesNotMatch(searchLive({q:'Weekend',cats:[],items:[],savedRoutes:[r]}),/No places found/);
+ const opts={dest,route:null,hist:null,demoHere:0};
+ assert.doesNotMatch(preview(opts),/save-route/);
+ assert.doesNotMatch(preview({...opts,stops:[],addingStop:true}),/save-route/);
+ assert.match(preview({...opts,stops:[],routeTemplate:r}),/Edit saved route/);
+});
+
+test('saved route avoidance is independent of the general preference and legacy templates use the default',()=>{
+ const old=globalThis.localStorage,data=new Map();
+ globalThis.localStorage={getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)};
+ try{
+  saveAvoid(['motorway']);
+  const dest={name:'Cafe',lat:39,lon:-94};
+  const saved=places.saveRoute({name:'No tolls',dest,stops:[],avoid:['toll','invalid','toll']});
+  assert.deepEqual(places.getSavedRoute(saved.id).avoid,['toll']);
+  assert.deepEqual(places.templateAvoid(saved,readAvoid()),['toll']);
+  assert.deepEqual(toggleAvoid(saved.avoid,'ferry',false),['toll','ferry']);
+  assert.deepEqual(readAvoid(),['motorway']);
+  assert.deepEqual(places.templateAvoid({avoid:[]},readAvoid()),[]);
+  const oldTemplate=places.saveRoute({name:'Old',dest,stops:[]});
+  assert.deepEqual(places.templateAvoid(oldTemplate,readAvoid()),['motorway']);
+  assert.match(preview({dest,stops:[],avoid:places.templateAvoid(saved,readAvoid()),routeTemplate:saved}),/data-avoid="toll" aria-pressed="true"/);
+ }finally{globalThis.localStorage=old;}
+});

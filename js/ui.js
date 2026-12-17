@@ -2,6 +2,8 @@
 import * as f from './format.js';
 import {tripDuration} from './store.js';
 import {stepText} from './routing.js';
+import {normalizeAvoid} from './places.js';
+export {normalizeAvoid};
 
 const X = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
 const closeBtn = '<button class="iconbtn" data-act="close" aria-label="Close">' + X + '</button>';
@@ -40,8 +42,46 @@ export function editStops(stops, action, index, point) {
 export function stopEditor(stops, adding=false) {
   return `<div class="stop-editor"><h3>Stops (${stops.length}/8)</h3>${stops.length?`<ol>${stops.map((p,i)=>`<li><div><b>Stop ${i+1}</b><small>${p[0].toFixed(5)}, ${p[1].toFixed(5)}</small></div><button data-act="stop-up" data-index="${i}" aria-label="Move stop ${i+1} up" ${i===0?'disabled':''}>↑</button><button data-act="stop-down" data-index="${i}" aria-label="Move stop ${i+1} down" ${i===stops.length-1?'disabled':''}>↓</button><button data-act="stop-remove" data-index="${i}" aria-label="Remove stop ${i+1}">×</button></li>`).join('')}</ol>`:''}<button class="ghost" data-act="${adding?'stop-cancel':'stop-add'}" ${!adding&&stops.length>=8?'disabled':''}>${adding?'Cancel map selection':'+ Add stop on map'}</button>${adding?'<p class="fine">Tap the map to add a stop.</p>':''}</div>`;
 }
+// Avoid preferences are only requests; the provider must echo what it actually applied.
+const AVOID_LABELS = {motorway:'highways',toll:'tolls',ferry:'ferries'};
+export function sameAvoid(a,b) {
+  const x=normalizeAvoid(a), y=normalizeAvoid(b);
+  return x.length===y.length && x.every((k,i)=>k===y[i]);
+}
+const AVOID_KEY='roadlog.routeAvoid.v1';
+export function readAvoid() {
+  try { return normalizeAvoid(JSON.parse(localStorage.getItem(AVOID_KEY))); } catch { return []; }
+}
+export function saveAvoid(value) {
+  const next=normalizeAvoid(value);
+  try { localStorage.setItem(AVOID_KEY,JSON.stringify(next)); } catch {}
+  return next;
+}
+export function toggleAvoid(value,key,persist=true) {
+  const next=normalizeAvoid(value);
+  if(!Object.hasOwn(AVOID_LABELS,key))return next;
+  const updated=normalizeAvoid(next.includes(key)?next.filter(k=>k!==key):[...next,key]);
+  return persist?saveAvoid(updated):updated;
+}
+export function avoidOptions(value) {
+  const selected=normalizeAvoid(value);
+  return `<fieldset class="avoid-options"><legend>Avoid on this route</legend>${Object.entries(AVOID_LABELS).map(([key,label])=>`<button type="button" data-act="avoid-toggle" data-avoid="${key}" aria-pressed="${selected.includes(key)}">${label[0].toUpperCase()+label.slice(1)}</button>`).join('')}</fieldset>`;
+}
+export function avoidNotice(route) {
+  const wanted=normalizeAvoid(route?.avoidRequested), applied=normalizeAvoid(route?.avoid);
+  if(!wanted.length)return '';
+  const missing=wanted.filter(k=>!applied.includes(k)).map(k=>AVOID_LABELS[k]).join(', ');
+  if(route.avoidRelaxed)return 'No route found with your avoid options; this route may use '+wanted.map(k=>AVOID_LABELS[k]).join(', ')+'.';
+  if(!applied.length)return 'Avoid options need live traffic service; showing the normal route.';
+  if(missing)return 'Avoid options not fully applied; this route may use '+missing+'.';
+  return '';
+}
+// Do not offer a faster route that silently abandons requested avoidance.
+export function respectsAvoid(route,wanted) {
+  return sameAvoid(route?.avoidRequested,wanted) && sameAvoid(route?.avoid,wanted) && !route?.avoidRelaxed;
+}
 // ---- destination preview: current route estimate, then personal history ----
-export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, hist, pattern, demoHere, error, saved, fromM, stops=null, addingStop=false}) {
+export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, hist, pattern, demoHere, error, saved, fromM, stops=null, addingStop=false, avoid=null, routeTemplate=null}) {
   let top;
   if (error) top = `<p class="muted" style="margin-top:12px">${f.esc(error)}</p><div class="btns"><button class="ghost" data-act="retry">Try again</button></div>`;
   else if (!route) top = '<div class="big" style="margin-top:12px"><span class="t num" style="color:#a7b1af">…</span><span class="e">Finding the best route</span></div>';
@@ -49,7 +89,7 @@ export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, 
     <div class="big"><span class="t num">${f.dur(route.duration)}</span><span class="d num">${f.dist(route.distance)}</span><span class="e">Arrive ${f.time(Date.now() + route.duration * 1000)}</span></div>
     ${route.summary ? `<div class="via">via ${f.esc(route.summary)}</div>` : ''}
     ${routes.length > 1 ? `<div class="alts" role="radiogroup" aria-label="Routes">${routes.map((r, i) => `<button class="alt${i === sel ? ' on' : ''}" data-route="${i}" role="radio" aria-checked="${i === sel}"><b class="num">${f.dur(r.durationS)}</b><span class="num">${f.dist(r.distanceM)}</span><small>${i === 0 ? 'Fastest · ' : ''}${f.esc(r.summary || 'Route ' + (i + 1))}</small></button>`).join('')}</div>` : ''}
-    ${trafficPreview(route)}`;
+    ${trafficPreview(route)}${avoidNotice(route)?`<p class="avoid-warning" role="status">${f.esc(avoidNotice(route))}</p>`:''}`;
 
   let mem;
   if (!hist) mem = `<div class="block"><h3>Your history here</h3><p class="muted">First time here. Finish this drive and Roadlog will remember it, so next time you can compare.</p>${demoHere ? `<p class="fine">${demoHere} demo drive${demoHere > 1 ? 's' : ''} here, not counted.</p>` : ''}</div>`;
@@ -73,7 +113,7 @@ export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, 
   const back = dest.fromList ? '<button class="iconbtn" data-act="back" aria-label="Back to results"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' : '';
   return `<button class="grab" type="button" aria-label="Swipe up to expand or down to collapse"></button><div class="head">${back}<div style="flex:1"><h2>${f.esc(dest.name)}</h2>${meta ? `<p class="sub">${f.esc(meta)}</p>` : ''}<p class="sub">${f.esc(placeAddress(dest))}</p>
       ${dest.status ? `<p class="sub"><em class="${dest.status.open ? 'op' : 'cl'}" style="font-style:normal;font-weight:600">${f.esc(dest.status.text)}</em></p>` : ''}</div>
-    <button class="iconbtn" data-act="save" aria-label="${saved ? 'Edit saved location' : 'Save and name this place'}" title="${saved?'Edit saved location':'Save location'}">${starIcon(saved)}</button>${closeBtn}</div>${stops===null?'':stopEditor(stops,addingStop)}${top}${btns}${mem}`;
+    <button class="iconbtn" data-act="save" aria-label="${saved ? 'Edit saved location' : 'Save and name this place'}" title="${saved?'Edit saved location':'Save location'}">${starIcon(saved)}</button>${closeBtn}</div>${stops===null?'':stopEditor(stops,addingStop)}${avoid===null?'':avoidOptions(avoid)}${stops===null||addingStop?'':routeTemplateControl(routeTemplate)}${top}${btns}${mem}`;
 }
 
 // Load the optional Claude engine only when a real drive has a traffic-aware
@@ -269,21 +309,27 @@ function resultRow(r, i, visits) {
     <span class="dm num">${r.distM != null ? f.dist(r.distM) : ''}</span></button>`;
 }
 
-export function searchHome({cats, saved, recent, gpsOff, manual, tripsAt}) {
+export function routeTemplateControl(template) {
+  return `<button class="ghost" data-act="save-route">${template?'Edit saved route · '+f.esc(template.name):'Save custom route'}</button>`;
+}
+export function savedRouteRows(routes=[]) {
+  return routes.length ? `<div class="note">Saved routes</div>${routes.map(r=>`<button class="res" data-saved-route="${f.esc(r.id)}"><span class="ic theme-violet">${icon('')}</span><span class="tx"><b>${f.esc(r.name)}</b><small>${r.stops.length} stop${r.stops.length===1?'':'s'} · ${f.esc(r.dest.name)}</small></span></button>`).join('')}` : '';
+}
+export function searchHome({cats, saved, recent, gpsOff, manual, tripsAt, savedRoutes=[]}) {
   const place = p => `<button class="res" data-place="${f.esc(JSON.stringify({id:p.id || '',originalName:p.originalName || p.name,name: p.name, sub: p.sub || '', hasStreet: p.hasStreet === true, lat: p.lat, lon: p.lon, category: p.category || ''}))}"><span class="ic">${p.star ? starIcon(true) : clockIcon}</span><span class="tx"><b>${f.esc(p.name)}</b><small>${f.esc(placeAddress(p))}</small>${tripsAt(p) ? `<small class="st"><em class="hv">${tripsAt(p)} past trip${tripsAt(p) > 1 ? 's' : ''}</em></small>` : ''}</span></button>`;
   return `<button class="res savehere" data-act="savehere"><span class="ic theme-violet">${starIcon(true)}</span><span class="tx"><b>Save current location</b><small>${gpsOff?'Save map center instead':'Give this spot a custom name'}</small></span></button><div class="chips">${cats.slice(0, 12).map(c => `<button class="chipbtn" data-cat="${c.id}">${icon(c.id)}${f.esc(c.chip)}</button>`).join('')}</div>
     ${gpsOff ? `<div class="note">${manual ? 'Searching from the point you picked.' : 'Location is off, so searches use the map center. Long-press the map to set where you are.'}</div>` : ''}
-    ${saved.length ? `<div class="note">Saved</div>${saved.map(p => place({...p, star: true})).join('')}` : ''}
+    ${savedRouteRows(savedRoutes)}${saved.length ? `<div class="note">Saved</div>${saved.map(p => place({...p, star: true})).join('')}` : ''}
     ${recent.length ? `<div class="note">Recent</div>${recent.map(place).join('')}` : ''}
-    ${!saved.length && !recent.length ? '<div class="note">Search for a business, a type of place like "gas", or an address.</div>' : ''}`;
+    ${!saved.length && !recent.length && !savedRoutes.length ? '<div class="note">Search for a business, a type of place like "gas", or an address.</div>' : ''}`;
 }
 
-export function searchLive({q, cats, saved=[], items, loading, error, more, source, visits}) {
-  return `${saved.map(p=>`<button class="res" data-place="${f.esc(JSON.stringify(p))}"><span class="ic theme-violet">${starIcon(true)}</span><span class="tx"><b>${f.esc(p.name)}</b><small>${f.esc(placeAddress(p))}</small></span></button>`).join('')}${cats.map(c => `<button class="res" data-cat="${c.id}"><span class="ic">${icon(c.id)}</span><span class="tx"><b>${f.esc(c.label)}</b><small>Nearby, closest first</small></span></button>`).join('')}
+export function searchLive({q, cats, saved=[], items, loading, error, more, source, visits, savedRoutes=[]}) {
+  return `${savedRouteRows(savedRoutes)}${saved.map(p=>`<button class="res" data-place="${f.esc(JSON.stringify(p))}"><span class="ic theme-violet">${starIcon(true)}</span><span class="tx"><b>${f.esc(p.name)}</b><small>${f.esc(placeAddress(p))}</small></span></button>`).join('')}${cats.map(c => `<button class="res" data-cat="${c.id}"><span class="ic">${icon(c.id)}</span><span class="tx"><b>${f.esc(c.label)}</b><small>Nearby, closest first</small></span></button>`).join('')}
     ${items.map((r, i) => resultRow(r, i, visits)).join('')}
     ${loading ? `<div class="note load"><span class="spin"></span>${items.length ? 'Finding more nearby…' : 'Searching…'}</div>` : ''}
     ${!loading && error && !items.length ? '<div class="note">Search isn\'t reachable right now. <button class="link" data-act="retry">Try again</button></div>' : ''}
-    ${!loading && !error && !items.length && !cats.length && !saved.length ? `<div class="note">No places found for "${f.esc(q)}". Try a different spelling, or add a city.</div>` : ''}
+    ${!loading && !error && !items.length && !cats.length && !saved.length && !savedRoutes.length ? `<div class="note">No places found for "${f.esc(q)}". Try a different spelling, or add a city.</div>` : ''}
     ${more && !loading ? `<button class="res all" data-act="all"><span class="ic">${icon('', '#13665f')}</span><span class="tx"><b>Show all on the map</b><small>${f.esc(source)}</small></span></button>` : ''}`;
 }
 
