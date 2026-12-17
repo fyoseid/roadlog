@@ -430,3 +430,13 @@ export function searchList({q, intent, items, loading, error, poiError, source, 
     ${!loading && wider && !poiError && !error ? `<div class="btns"><button class="ghost small" data-act="wider">Search wider (${mi(wider)})</button></div>` : ''}
     ${!loading && items.length ? '<p class="fine">Places, hours and addresses come from OpenStreetMap and can be incomplete. Hours show only when they could be read reliably. No ratings: there is no free, reliable source for them.</p>' : ''}`;
 }
+
+// UI-only guard: conservative during navigation, and block observed movement
+// outside a drive. Unknown speed does not establish parking; explicit acknowledgement
+// is still required before any local mutation.
+export function reportInteractionAllowed(driving, fix) {
+  return !driving && !(Number.isFinite(fix?.speed) && fix.speed >= 1);
+}
+export function reportCanCommit({allowed, parked, selected}) {
+  return allowed === true && parked === true && typeof selected === 'string' && selected.length > 0;
+}
