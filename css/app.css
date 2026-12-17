@@ -312,3 +312,4 @@ body.driving .map-compass{z-index:650}
 #banner .lane.ok{color:#fff;background:rgba(255,255,255,.16)}
 #banner .lane svg{width:26px;height:26px}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+#limit.over{border-color:#c81e1e;background:#c81e1e;color:#fff}
