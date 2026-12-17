@@ -381,3 +381,83 @@ test('place discovery is opt-in beyond quick categories and keeps all categories
  const search=searchHome({cats:CATEGORIES,saved:[],recent:[],tripsAt:()=>0});
  assert.match(search,/Privacy &amp; map data/);assert.match(search,/sent to map and routing services/);
 });
+
+import {previewPlan,reversedPreview,routeEnd,routeModeControls,atPlannedStart,routePlanMatches} from '../js/ui.js';
+test('route planner reverses fixed endpoints and ordered stops without mutating the original',()=>{
+ const start={ll:[39,-94],name:'Home',real:true}, dest={lat:39.03,lon:-94.01,name:'Work'}, stops=[[39.01,-94],[39.02,-94]];
+ const reverse=reversedPreview(start,dest,stops);
+ assert.deepEqual(reverse.origin,{ll:[39.03,-94.01],name:'Work',fixed:true});
+ assert.deepEqual(reverse.dest,{lat:39,lon:-94,name:'Home'});
+ assert.deepEqual(reverse.stops,[[39.02,-94],[39.01,-94]]);
+ assert.deepEqual(stops,[[39.01,-94],[39.02,-94]]);
+ assert.equal(atPlannedStart(reverse.origin,{lat:39,lon:-94}),false);
+ assert.equal(atPlannedStart(reverse.origin,{lat:39.03,lon:-94.01}),true);
+ assert.equal(atPlannedStart(reverse.origin,null),false);
+});
+test('round trip keeps turnaround as a required waypoint and the actual arrival target is the original start',()=>{
+ const start={ll:[39,-94],name:'Home'}, dest={lat:39.03,lon:-94.01,name:'Work'}, stops=[[39.01,-94]];
+ const plan=previewPlan(start,dest,stops,true);
+ assert.deepEqual(plan,{origin:[39,-94],destination:[39,-94],stops:[[39.01,-94],[39.03,-94.01]],roundTrip:true});
+ const end=routeEnd(start,dest,true);
+ assert.deepEqual([end.lat,end.lon],start.ll);
+ assert.match(end.sub,/Work/);
+ const returned={origin:plan.origin,destination:plan.destination,routes:[{stops:plan.stops,roundTrip:true}]};
+ assert.equal(routePlanMatches(plan,returned),true);
+ assert.equal(routePlanMatches(plan,{...returned,destination:[dest.lat,dest.lon]}),false);
+ assert.equal(routePlanMatches(plan,{...returned,routes:[{stops,roundTrip:true}]}),false);
+ assert.equal(routePlanMatches(plan,{...returned,routes:[{stops:plan.stops}]}),false);
+ assert.throws(()=>previewPlan(start,dest,Array(8).fill(stops[0]),true),e=>e.code==='too_many_stops');
+ assert.deepEqual(routeEnd(start,dest,false),dest);
+});
+test('round and reverse controls obey stop limits, fixed origin and map-selection state',()=>{
+ const stops=Array(8).fill([39,-94]);
+ assert.match(routeModeControls({stops}),/aria-pressed="false" disabled/);
+ assert.match(routeModeControls({roundTrip:true,stops:stops.slice(0,7),fixed:true,originName:'<start>',hasGps:true}),/aria-pressed="true"/);
+ assert.match(routeModeControls({roundTrip:true}),/data-act="reverse-route" type="button" disabled/);
+ assert.match(routeModeControls({fixed:true,originName:'<start>',hasGps:true}),/&lt;start&gt;.*use-current-start/);
+ assert.match(stopEditor(stops.slice(0,7),false,7),/Stops \(7\/7\).*data-act="stop-add" disabled/);
+ assert.match(routeModeControls({addingStop:true}),/data-act="reverse-route" type="button" disabled/);
+});
+test('round trip templates retain their mode and stop limit, old templates remain one-way',()=>{
+ const storage=new Map(),old=globalThis.localStorage;
+ globalThis.localStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)};
+ try{
+   const dest={name:'Work',lat:39,lon:-94},stops=Array(7).fill([39.01,-94]);
+   const loop=places.saveRoute({name:'Loop',dest,stops,roundTrip:true,avoid:['toll']});
+   assert.equal(places.getSavedRoute(loop.id).roundTrip,true);
+   assert.deepEqual(places.getSavedRoute(loop.id).stops,stops);
+   assert.equal(places.saveRoute({name:'Too many',dest,stops:[...stops,[39.02,-94]],roundTrip:true}),null);
+   const normal=places.saveRoute({name:'Normal',dest,stops});
+   assert.equal(places.getSavedRoute(normal.id).roundTrip,undefined);
+   const updated=places.saveRoute({...loop,roundTrip:false});
+   assert.equal(updated.roundTrip,undefined);
+ }finally{globalThis.localStorage=old;}
+});
+
+test('mocked out-and-back provider route navigates from start through turnaround and only then arrives at start',async()=>{
+ const {planRoutes}=await import('../js/routing.js'), {SERVICES}=await import('../js/config.js');
+ const {createNavigator}=await import('../js/nav/progress.js'), {createSim}=await import('../js/sim.js');
+ const {remainingStops}=await import('../js/reroute.js');
+ const oldFetch=globalThis.fetch,oldToken=SERVICES.mapbox.token;
+ const P=k=>[-94,39+k/111195], start={ll:[39,-94]}, dest={name:'Turnaround',lat:39+2000/111195,lon:-94};
+ const raw={distance:4000,duration:400,geometry:{coordinates:[P(0),P(1000),P(2000),P(1000),P(0)]},legs:[
+   {steps:[{maneuver:{type:'depart',location:P(0)},distance:2000,duration:200},{maneuver:{type:'arrive',location:P(2000)}}]},
+   {steps:[{maneuver:{type:'depart',location:P(2000)},distance:2000,duration:200},{maneuver:{type:'arrive',location:P(0)}}]}
+ ]};
+ let sim;
+ try{
+   SERVICES.mapbox.token='';let calls=0;
+   globalThis.fetch=async()=>{calls++;return {ok:true,status:200,json:async()=>({code:'Ok',routes:[raw]})};};
+   const plan=previewPlan(start,dest,[],true), set=await planRoutes(plan,{alternatives:false});
+   assert.equal(calls,1);assert.equal(routePlanMatches(plan,set),true);
+   const r=set.routes[0],nav=createNavigator(r);
+   let state,first,passed=false;
+   sim=createSim(r,fix=>{state=nav.update(fix,fix.t);first??=state;if(state.stopsPassed>0)passed=true;},12);
+   sim.start();sim.stop();
+   assert.equal(first.arrived,false);assert.deepEqual(remainingStops(r,first),plan.stops);
+   for(let i=0;i<100&&!state.arrived;i++)sim.step();
+   assert.equal(passed,true);assert.equal(state.arrived,true);assert.ok(state.alongM>3900);
+   assert.deepEqual(remainingStops(r,state),[]);
+   assert.deepEqual([routeEnd(start,dest,true).lat,routeEnd(start,dest,true).lon],start.ll);
+ }finally{sim?.stop();globalThis.fetch=oldFetch;SERVICES.mapbox.token=oldToken;}
+});

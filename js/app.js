@@ -41,10 +41,12 @@ let me = null;
 const freshMe = () => me && Number.isFinite(me.t) && Date.now()-me.t>=-1000 && Date.now()-me.t< NAV.gpsLostS*1000 && me.acc>=0 && me.acc<=NAV.weakAccuracyM ? me : null;          // latest real GPS position
 let dest = null, route = null, routeOrigin = null, routeSet = null, routeSel = 0, routeReq = null;
 let plannedStops = [], addingStop = false, activeRouteTemplate = null;
+let plannedRoundTrip=false, plannedOrigin=null;
+const supportsPlans=typeof routing.planRoutes==='function'&&typeof routing.roundTripPlan==='function'&&typeof routing.reversePlan==='function';
+const oneWayTrips=kind=>store.byKind(kind).filter(t=>!t.roundTrip);
 const supportsStops = typeof rerouteEngine.remainingStops === 'function';
 const supportsAvoid = Array.isArray(provider.AVOID_TYPES);
 let plannedAvoid = supportsAvoid ? ui.readAvoid() : [];
-let plannedRoundTrip = false; // round trip: go to dest (after any stops) and come back to the start
 let drive = null;       // the trip in progress
 let addressReq = null, routeError = null;
 let follow = true, gpsDenied = false, firstFix = true, wakeLock = null, mini = null, histKind = 'real';
@@ -83,11 +85,9 @@ function setTurnsOpen(on) {
   else {$('turnRows').innerHTML='';renderedTurnList='';}
   placeFabs();
 }
-// Round trips end where they started, so turn text says "your start" for the last leg.
-function driveDestName(d) { return d?.roundTrip ? 'your start' : dest?.name; }
 function refreshTurns(d,st,model) {
   if(!turnsOpen||!d)return;
-  const html=ui.upcomingTurns(d.route,st,model,driveDestName(d));
+  const html=ui.upcomingTurns(d.route,st,model,d.destination?.name);
   if(html!==renderedTurnList){$('turnRows').innerHTML=html;renderedTurnList=html;}
 }
 $('turnToggle').addEventListener('click',()=>setTurnsOpen(!turnsOpen));
@@ -108,7 +108,8 @@ function startGps() {
     if(!freshMe() || fix!==me)return;
     mv.setMe([fix.lat, fix.lon], fix.acc);
     updateCompass(fix);
-    if(dest && route && !routeOrigin?.real && sheetOpen==='preview' && !routeOrigin.gpsNotice){routeOrigin.gpsNotice=true;renderPreview();}
+    if(dest && route && plannedOrigin && sheetOpen==='preview'){const nowAtStart=ui.atPlannedStart(plannedOrigin,fix);if(nowAtStart!==routeOrigin.real||!routeOrigin.gpsAvailable){routeOrigin.real=nowAtStart;routeOrigin.gpsAvailable=true;renderPreview();}}
+    if(dest && route && !plannedOrigin && !routeOrigin?.real && sheetOpen==='preview' && !routeOrigin.gpsNotice){routeOrigin.gpsNotice=true;renderPreview();}
     if (firstFix && !dest) { mv.map.setView([fix.lat, fix.lon], 15); firstFix = false; }
   }, err => { if (err.code === 1) { gpsDenied = true; toast('Location is off. You can still plan routes and try a demo drive.', 5000); } },
   {enableHighAccuracy: true, maximumAge: 1000, timeout: 20000});
@@ -170,10 +171,10 @@ $('clear').addEventListener('click', () => {
 });
 
 function home(filter = '') {
-  const past = (lifetime(store.byKind('real'))?.groups || []).map(g => { const t = g.trips.reduce((a, b) => b.arrivedAt > a.arrivedAt ? b : a); return {...g.dest, at: t.arrivedAt, trips: g.trips.length}; });
+  const past = (lifetime(oneWayTrips('real'))?.groups || []).map(g => { const t = g.trips.reduce((a, b) => b.arrivedAt > a.arrivedAt ? b : a); return {...g.dest, at: t.arrivedAt, trips: g.trips.length}; });
   const rec = [...places.recent(), ...past].sort((a, b) => b.at - a.at).filter((p, i, a) => a.findIndex(x => hav([x.lat, x.lon], [p.lat, p.lon]) < 150) === i);
   const match = p => !filter || p.name.toLowerCase().includes(filter.toLowerCase());
-  $('results').innerHTML = ui.searchHome({cats: search.CATEGORIES, savedRoutes: supportsStops?places.savedRoutes().filter(match):[], saved: places.saved().filter(match), recent: rec.filter(match).slice(0, 6), gpsOff: !freshMe(), manual: !!manual, center: searchCenter().ll, tripsAt: p => destinationStats(store.byKind('real'), p.lat, p.lon)?.visits || 0});
+  $('results').innerHTML = ui.searchHome({cats: search.CATEGORIES, savedRoutes: supportsStops?places.savedRoutes().filter(match):[], saved: places.saved().filter(match), recent: rec.filter(match).slice(0, 6), gpsOff: !freshMe(), manual: !!manual, center: searchCenter().ll, tripsAt: p => destinationStats(oneWayTrips('real'), p.lat, p.lon)?.visits || 0});
   show('results', true);
 }
 function liveRender() {
@@ -182,7 +183,7 @@ function liveRender() {
   $('results').innerHTML = ui.searchLive({q: S.q, cats, saved, savedRoutes:supportsStops?places.savedRoutes().filter(r=>search.norm(r.name).includes(search.norm(S.q))):[], items: S.items.slice(0, 8), loading: S.loading, error: S.error, more: S.items.length > 0, source: sourceText(S.center?.source || searchCenter().source), visits: visitsFor});
   show('results', true);
 }
-const visitsFor = r => destinationStats(store.byKind('real'), r.lat, r.lon)?.visits || 0;
+const visitsFor = r => destinationStats(oneWayTrips('real'), r.lat, r.lon)?.visits || 0;
 
 async function runSearch(v, mode, idx = 0, centerOverride) {
   S.ctl?.abort();
@@ -277,6 +278,7 @@ $('results').addEventListener('click', e => {
     if(!template){toast('Saved route is unavailable');return home();}
     activeRouteTemplate=template;
     plannedStops=template.stops.map(p=>p.slice());
+    plannedRoundTrip=supportsPlans&&template.roundTrip===true;plannedOrigin=null;
     plannedAvoid=supportsAvoid?places.templateAvoid(template,ui.readAvoid()):[];
     dismissSearch();mv.clearResults();q.value=template.dest.name;show('clear',true);
     return chooseDest({...template.dest},true);
@@ -305,7 +307,7 @@ mv.map.on('moveend', () => {
 $('areabtn').addEventListener('click', () => { const c = mv.map.getCenter(); show('areabtn', false); runSearch(S.q, 'list', 0, {ll: [c.lat, c.lng], source: 'area'}); sheet('list'); });
 // location off: long-press (or right-click) the map to say where you are
 mv.map.on('click', e=> {
-  if(!addingStop||drive||!dest||sheetOpen!=='preview')return;
+  if(!addingStop||drive||!dest||sheetOpen!=='preview'||plannedStops.length>=(plannedRoundTrip?7:8))return;
   plannedStops=ui.editStops(plannedStops,'add',null,[e.latlng.lat,e.latlng.lng]);
   chooseDest(dest,true);
 });
@@ -323,25 +325,25 @@ mv.map.on('contextmenu', e => {
 
 /* ---------- preview: route estimate + destination intelligence ---------- */
 function startPoint() {
-  if (freshMe()) return {ll: [me.lat, me.lon], real: true};
-  if (manual) return {ll: [manual.lat, manual.lon], real: false, manual: true};
-  return {ll: [mv.map.getCenter().lat, mv.map.getCenter().lng], real: false};
+  if (freshMe()) return {ll: [me.lat, me.lon], real: true, name:'Your location'};
+  if (manual) return {ll: [manual.lat, manual.lon], real: false, manual: true, name:'Picked start'};
+  return {ll: [mv.map.getCenter().lat, mv.map.getCenter().lng], real: false, name:'Map center'};
 }
 function renderPreview(extra = {}) {
   const sp = routeOrigin || startPoint();
-  const realTrips=store.byKind('real');
+  const realTrips=oneWayTrips('real');
   const hist = destinationStats(realTrips, dest.lat, dest.lon);
-  const prediction=route?predictTrip(realTrips,dest.lat,dest.lon,new Date(),route.durationS):null;
-  const demoHere = store.byKind('demo').filter(t => near(t, dest.lat, dest.lon)).length;
+  const prediction=route&&!plannedRoundTrip?predictTrip(realTrips,dest.lat,dest.lon,new Date(),route.durationS):null;
+  const demoHere = oneWayTrips('demo').filter(t => near(t, dest.lat, dest.lon)).length;
   const from = freshMe() ? hav([me.lat, me.lon], [dest.lat, dest.lon]) : null;
-  $('preview').innerHTML = ui.preview({dest, route, routes: routeSet?.routes || [], sel: routeSel, startReal: sp.real || !!freshMe(), hist, pattern: timePattern(hist), prediction, demoHere, saved: places.isSaved(dest), fromM: from,
-    gpsNote: sp.real ? '' : sp.manual ? 'This route starts from the point you picked. Turn on location to navigate for real.' : (gpsDenied ? 'Location is off, so this route starts from the middle of the map. Long-press the map to pick your start, or turn on location to navigate.' : 'Waiting for your location, so this route starts from the middle of the map.'), error: routeError, stops:supportsStops?plannedStops:null, addingStop, avoid:supportsAvoid?plannedAvoid:null, routeTemplate:activeRouteTemplate, roundTrip:supportsStops?plannedRoundTrip:null, ...extra});
+  $('preview').innerHTML = ui.preview({dest, route, routes: routeSet?.routes || [], sel: routeSel, startReal: plannedOrigin?ui.atPlannedStart(sp,freshMe()):sp.real || !!freshMe(), hist, pattern: timePattern(hist), prediction, demoHere, saved: places.isSaved(dest), fromM: from,
+    gpsNote: plannedOrigin&&!ui.atPlannedStart(sp,freshMe()) ? (freshMe()?'Start navigation when you are near the planned start, or use your current location as the start.':'Turn on location and move near the planned start to navigate.') : sp.real ? '' : sp.manual ? 'This route starts from the point you picked. Turn on location to navigate for real.' : (gpsDenied ? 'Location is off, so this route starts from the middle of the map. Long-press the map to pick your start, or turn on location to navigate.' : 'Waiting for your location, so this route starts from the middle of the map.'), error: routeError, stops:supportsStops?plannedStops:null, addingStop, avoid:supportsAvoid?plannedAvoid:null, routeTemplate:activeRouteTemplate, planOptions:supportsPlans?{roundTrip:plannedRoundTrip,fixed:!!plannedOrigin,originName:(sp.name==='Your location'?'Selected starting point':sp.name)+' ('+sp.ll.map(v=>v.toFixed(5)).join(', ')+')',hasGps:!!freshMe()}:null, ...extra});
   placeFabs();
 }
 async function chooseDest(d, keepStops=false) {
   if(drive)return;
   cancelSearch(); addressReq?.abort();
-  if(!keepStops){plannedStops=[];plannedRoundTrip=false;activeRouteTemplate=null;plannedAvoid=supportsAvoid?ui.readAvoid():[];} addingStop=false; mv.setStops(plannedStops);
+  if(!keepStops){plannedRoundTrip=false;plannedOrigin=null;plannedStops=[];activeRouteTemplate=null;plannedAvoid=supportsAvoid?ui.readAvoid():[];} addingStop=false; mv.setStops(plannedStops);
   show('results',false); q.blur(); dest = d; routeError = null;
   if(!d.sub || d.hasStreet!==true) {
     const a=addressReq=new AbortController();
@@ -351,25 +353,24 @@ async function chooseDest(d, keepStops=false) {
       if(!drive && sheetOpen==='preview' && !routeReq?.signal.aborted)renderPreview();
     }).catch(()=>{});
   }
-   route = null; routeSet = null; routeSel = 0; routeOrigin = startPoint();
+   route = null; routeSet = null; routeSel = 0; routeOrigin = plannedOrigin ? {...plannedOrigin,real:ui.atPlannedStart(plannedOrigin,freshMe())} : startPoint();
+  if(plannedRoundTrip&&!plannedOrigin)plannedOrigin={...routeOrigin,fixed:true};
   places.addRecent(d);
   mv.setDest(d); mv.drawRoute(null); mv.setRoadSigns([]); signsKey='';
   renderPreview(); sheet('preview');
   routeReq?.abort(); const ctl = routeReq = new AbortController();
   try {
-    const requestedStops = plannedStops.map(p=>p.slice()), requestedAvoid=plannedAvoid.slice();
-    let set, expectStops=requestedStops;
-    if (plannedRoundTrip) {
-      const plan=routing.roundTripPlan({origin:routeOrigin.ll, destination:[d.lat,d.lon], stops:requestedStops});
-      expectStops=plan.stops; set=routing.markRoundTrip(await routing.planRoutes(plan,{alternatives:true, signal:ctl.signal, avoid:requestedAvoid}), d.name);
-    } else set = await routing.routes(routeOrigin.ll, [d.lat, d.lon], {alternatives: true, signal: ctl.signal, stops:requestedStops, avoid:requestedAvoid});
+    const plan=ui.previewPlan(routeOrigin,d,plannedStops,plannedRoundTrip), requestedStops=plan.stops, requestedAvoid=plannedAvoid.slice();
+    const opts={alternatives:true,signal:ctl.signal,avoid:requestedAvoid};
+    const set = supportsPlans ? await routing.planRoutes(plan,opts) : await routing.routes(plan.origin,plan.destination,{...opts,stops:requestedStops});
+    if (set?.roundTrip && routing.markRoundTrip) routing.markRoundTrip(set, d.name); // turnaround is spoken by its place name
     if (dest !== d || ctl.signal.aborted || routeReq!==ctl) return;
-    if (!set.routes?.length || set.routes.some(r=>!ui.sameStops(expectStops,r.stops??[]))) {routeError='Routing service did not preserve your stops. Try again.';renderPreview();return;}
+    if (!ui.routePlanMatches(plan,set)) {routeError='Routing service did not preserve the planned endpoints and stops. Try again.';renderPreview();return;}
     if (!ui.sameAvoid(requestedAvoid,set.avoidRequested) || set.routes.some(r=>!ui.sameAvoid(requestedAvoid,r.avoidRequested))) {routeError='Routing service did not preserve your avoid choices. Try again.';renderPreview();return;}
     routeSet = routing.labelRoutes(set); selectRoute(0, true);
   } catch (e) {
     if (dest !== d || ctl.signal.aborted || routeReq!==ctl || e.code === 'aborted') return;
-    routeError = e.code === 'too_many_stops' ? 'A round trip can have at most '+(routing.MAX_ROUND_TRIP_STOPS)+' stops. Remove a stop or turn off Round trip.' : e.code === 'no_route' ? 'No driving route found to this place.' : e.code === 'bad_response' ? 'The route service sent an answer Roadlog couldn\'t read.' : 'The route service isn\'t reachable right now.'; renderPreview();
+    routeError = e.code === 'too_many_stops' ? 'Remove a stop to plan a round trip (7 intermediate stops maximum).' : e.code === 'no_route' ? 'No driving route found to this place.' : e.code === 'bad_response' ? 'The route service sent an answer Roadlog couldn\'t read.' : 'The route service isn\'t reachable right now.'; renderPreview();
   }
 }
 function selectRoute(i, fit) {
@@ -380,13 +381,26 @@ function selectRoute(i, fit) {
   if (fit) mv.fit($('preview').offsetHeight);
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&addingStop){addingStop=false;if(dest&&sheetOpen==='preview')renderPreview();}});
-function clearRoute() { activeRouteTemplate=null;plannedStops=[];addingStop=false;mv.setStops([]); routeError = null; addressReq?.abort(); routeReq?.abort(); route = null; routeSet = null; dest = null; routeOrigin = null; mv.drawRoute(null); mv.setRoadSigns([]); signsKey=''; mv.setDest(null); sheet(null); }
+function clearRoute() { plannedOrigin=null;plannedRoundTrip=false;activeRouteTemplate=null;plannedStops=[];addingStop=false;mv.setStops([]); routeError = null; addressReq?.abort(); routeReq?.abort(); route = null; routeSet = null; dest = null; routeOrigin = null; mv.drawRoute(null); mv.setRoadSigns([]); signsKey=''; mv.setDest(null); sheet(null); }
 $('preview').addEventListener('click', e => {
   const button=e.target.closest('[data-act]');
   const a = button?.dataset.act;
-  if(a==='roundtrip-toggle'&&supportsStops&&dest){plannedRoundTrip=!plannedRoundTrip;chooseDest(dest,true);return;}
+  if(a==='round-trip'&&supportsPlans&&dest&&!addingStop){
+    if(!plannedRoundTrip&&plannedStops.length>=8)return;
+    plannedRoundTrip=!plannedRoundTrip;
+    if(plannedRoundTrip&&!plannedOrigin)plannedOrigin={...(routeOrigin??startPoint()),fixed:true};
+    chooseDest(dest,true);return;
+  }
+  if(a==='reverse-route'&&supportsPlans&&dest&&routeOrigin&&!plannedRoundTrip&&!addingStop){
+    const reverse=ui.reversedPreview(routeOrigin,dest,plannedStops);
+    plannedOrigin=reverse.origin;plannedStops=reverse.stops;activeRouteTemplate=null;
+    q.value=reverse.dest.name;chooseDest(reverse.dest,true);return;
+  }
+  if(a==='use-current-start'&&supportsPlans&&dest&&!addingStop&&freshMe()){
+    plannedOrigin=null;chooseDest(dest,true);return;
+  }
   if(a==='avoid-toggle'&&supportsAvoid&&dest){plannedAvoid=ui.toggleAvoid(plannedAvoid,button.dataset.avoid,!activeRouteTemplate);chooseDest(dest,true);return;}
-  if(a==='stop-add'&&supportsStops&&plannedStops.length<8){addingStop=true;dismissSearch();renderPreview();$('preview').classList.remove('expanded');toast('Tap the map to add a stop');return;}
+  if(a==='stop-add'&&supportsStops&&plannedStops.length<(plannedRoundTrip?7:8)){addingStop=true;dismissSearch();renderPreview();$('preview').classList.remove('expanded');toast('Tap the map to add a stop');return;}
   if(a==='stop-cancel'){addingStop=false;renderPreview();return;}
   if(a?.startsWith('stop-')&&supportsStops&&dest){plannedStops=ui.editStops(plannedStops,a.slice(5),Number(button.dataset.index));chooseDest(dest,true);return;}
   if (a === 'close') { clearRoute(); mv.clearResults(); q.value = ''; show('clear', false); }
@@ -405,30 +419,33 @@ const ARRIVE_CONFIRM_M = 75; // raw fix within this of the route end (GPS error 
 async function startDrive(demo) {
   if (drive || !route || !dest || addingStop) return;
   const current=freshMe();
-  if(!demo && current && (!routeOrigin.real || hav(routeOrigin.ll,[current.lat,current.lon])>60)) {
+  // No fix yet is fine: the drive starts and waits for GPS (Phase 1 behaviour, browser check s6).
+  if(!demo && plannedOrigin && current && !ui.atPlannedStart(plannedOrigin,current)){toast('Move near the planned start or use your current location as start.');return;}
+  if(!demo && !plannedOrigin && current && (!routeOrigin.real || hav(routeOrigin.ll,[current.lat,current.lon])>60)) {
     toast('Refreshing route from your current location. Tap Start when ready.');
     chooseDest(dest,true);return;
   } // guard: a second tap must not start a second trip
   const kind = demo ? 'demo' : 'real';
-  const hist = destinationStats(store.byKind(kind), dest.lat, dest.lon);
+  const destination=ui.routeEnd(routeOrigin,dest,plannedRoundTrip);
+  const hist = plannedRoundTrip?null:destinationStats(oneWayTrips(kind), destination.lat, destination.lon);
   let sim = null;
   if (demo) sim = createSim(route, fix => onDriveFix(fix), 4);
   const clock = demo ? () => sim.t : () => Date.now();
   const origin = {lat: +routeOrigin.ll[0].toFixed(5), lon: +routeOrigin.ll[1].toFixed(5), label: demo ? 'Demo start' : 'Your location'};
-  drive = {demo, sim, hist, roundTrip: !!route.roundTrip, endLL: route.roundTrip ? routeOrigin.ll.slice() : [dest.lat, dest.lon], session: createSession({kind, route, dest, origin, clock, roundTrip: !!route.roundTrip}), route, gate: createRerouteGate({demo}),
+  drive = {demo, sim, hist, destination, roundTrip:plannedRoundTrip, session: createSession({kind, route, dest:destination, origin, clock}), route, gate: createRerouteGate({demo}),
     nav: createNavigator(route, NAV), guide: createSpokenGuidance({voice}), gps: null, gotFix: false, arriveHits: 0, watch: null};
   const owner=drive;
   drive.road=roadInfo.createRoadInfo({onUpdate:()=>{if(drive===owner)updateRoad();}});
   drive.latestFix=null; drive.latestState=null; drive.trafficAt=routeSet?.requestedAt??Date.now();
   // Traffic is optional; initialize again if a later reroute recovers from OSRM.
   ui.ensureTrafficMonitor(drive, () => drive===owner);
-  mv.setStops([]); mv.drawRoute(route,!demo); // only the chosen route while driving
+  mv.setDest(destination); mv.setStops([]); mv.drawRoute(route,!demo); // only the chosen route while driving
   sheet(null); show('results', false);
   document.body.classList.add('driving');
   show('top', false); show('fabs', false); show('banner', true); show('navbar', true); showRouteInfo('', route); show('mute', true); renderMute();
   follow = true; show('recenter', false);
   mv.setNavMode(true);
-  if(demo || current) voice.say(routing.stepText(route.steps[0], route.roundTrip ? 'your start' : dest.name), {protect: true});   // the first turn cue waits for it to finish
+  if(demo || current) voice.say(routing.stepText(route.steps[0], destination.name), {protect: true});   // the first turn cue waits for it to finish
   if (demo) { show('simbar', true); setSimButtons(4); sim.start(); }
   else {
     // use the last real position only if it is recent; never invent one
@@ -447,9 +464,9 @@ document.addEventListener('visibilitychange', async () => { const d=drive; if (d
 // no new fix this second: let the navigator age the GPS state, and keep the banner honest
 function watchTick(d) {
   const st = d.nav.update(null, Date.now()), live = d.session.live();
-  const {model} = d.guide.update(st, {destName: driveDestName(d), fresh: false});     // stops any cue first if guidance went unreliable
+  const {model} = d.guide.update(st, {destName: d.destination.name, fresh: false});     // stops any cue first if guidance went unreliable
   d.model = model;
-  ui.hud(hudEl, {model, live, demo: d.demo, simX: d.sim?.x || 1, hist: d.hist, destName: driveDestName(d)});
+  ui.hud(hudEl, {model, live, demo: d.demo, simX: d.sim?.x || 1, hist: d.hist, destName: d.destination.name});
   refreshTurns(d,st,model);
   // GPS gap: keep the countdown and car moving along the route at the last speed, marked approximate (js/nav/gap.js)
   const gap = (st.gps!=='ok' || Date.now()-(d.latestFix?.t??Date.now())>2500) && d.latestStateRoute===d.route ? d.gapEst?.estimate(Date.now()) : null;
@@ -502,7 +519,7 @@ function onDriveFix(fix) {
   }
   // Arrival: the navigator's route-progress check, confirmed by the raw position being near the
   // route end or the destination pin on two fixes in a row (one GPS jump can't end the trip).
-  const nearEnd = reliable && (hav(p, r.geometry[r.geometry.length - 1]) <= ARRIVE_CONFIRM_M || hav(p, drive.endLL) <= NAV.arriveRadiusM);
+  const nearEnd = reliable && (hav(p, r.geometry[r.geometry.length - 1]) <= ARRIVE_CONFIRM_M || hav(p, [drive.destination.lat, drive.destination.lon]) <= NAV.arriveRadiusM);
   drive.arriveHits = st.arrived && nearEnd ? drive.arriveHits + 1 : 0;
   if (drive.arriveHits >= 2) return arrive();
   if (st.reroute) maybeReroute(p, Number.isFinite(fix.heading) ? fix.heading : live.heading);
@@ -511,10 +528,10 @@ function onDriveFix(fix) {
   // Turn-by-turn: the guidance engine schedules cues; speech.js speaks them now or drops them.
   // adaptive cue distances: the fix's own speed (no smoothing lag), else the trip's filtered speed
   const speedMps = st.gps !== 'ok' ? undefined : Number.isFinite(fix.speed) && fix.speed >= 0 && fix.speed<=67 ? fix.speed : Number.isFinite(live.currentMs) ? live.currentMs : undefined;
-  const {model} = drive.guide.update(st, {speedMps, destName: driveDestName(drive)});
+  const {model} = drive.guide.update(st, {speedMps, destName: drive.destination.name});
   drive.model = model;
   if (!drive.demo) { drive.gapEst ??= createGapEstimator(); if (reliable) drive.gapEst.note(st, speedMps, now); }
-  ui.hud(hudEl, {model, live, demo: drive.demo, simX: drive.sim?.x || 1, hist: drive.hist, destName: driveDestName(drive)});
+  ui.hud(hudEl, {model, live, demo: drive.demo, simX: drive.sim?.x || 1, hist: drive.hist, destName: drive.destination.name});
   refreshTurns(drive,st,model);
   placeFabs();
 }
@@ -528,12 +545,13 @@ async function reroute(p, heading) {
   toast('Finding a new route…', 2000);
   try {
     const stops = rerouteEngine.remainingStops?.(d.route, d.latestState) ?? [], avoid=ui.normalizeAvoid(d.route.avoidRequested);
-    const set = await routing.rerouteRoutes(p, d.endLL, {signal:ctl.signal, heading, stops, avoid});
-    if (d.roundTrip) routing.markRoundTrip(set, stops.length ? dest.name : null);
+    const set = await routing.rerouteRoutes(p, [d.destination.lat, d.destination.lon], {signal:ctl.signal, heading, stops, avoid});
+    if (d.roundTrip && stops.length && routing.markRoundTrip) routing.markRoundTrip(set, dest?.name);
     if (drive !== d || ctl.signal.aborted) return;
     const decision = rerouteDecision(d.latestState, {from: p, fix: d.latestFix, nowMs: Date.now()});
     if (decision === 'on_route') { ok = true; return; }   // back on the route meanwhile: keep it
     if (decision !== 'apply') { ok = undefined; return; } // weak GPS or moved on: keep the old route, ask again later
+    if(!ui.routePlanMatches({origin:p,destination:[d.destination.lat,d.destination.lon],stops},set)){toast('Updated route did not preserve the plan. Keeping the current route.');return;}
     const r = set.routes[0];
     if (!ui.sameStops(stops, rerouteEngine.remainingStops?.(d.route, d.latestState) ?? [])) { ok = undefined; return; }
     if (!ui.sameStops(stops, r.stops ?? [])) {toast('Updated route did not preserve stops. Keeping the current route.');return;}
@@ -583,10 +601,10 @@ async function checkTraffic(d,p,heading) {
   const started=Date.now(), ctl=d.trafficCtl=new AbortController(), original=d.route, stops=rerouteEngine.remainingStops?.(original,d.latestState)??[], avoid=ui.normalizeAvoid(original.avoidRequested);
   d.monitor.checked(Date.now());
   try{
-    const set=await routing.routes(p,d.endLL,{alternatives:true,heading,stops,avoid,signal:ctl.signal,tries:1});
-    if(d.roundTrip)routing.markRoundTrip(set,stops.length?dest.name:null);
+    const set=await routing.routes(p,[d.destination.lat,d.destination.lon],{alternatives:true,heading,stops,avoid,signal:ctl.signal,tries:1});
+    if (d.roundTrip && stops.length && routing.markRoundTrip) routing.markRoundTrip(set, dest?.name);
     const context={original,from:p,stops,at:started};
-    if(ctl.signal.aborted||!validOffer(d,context)||!ui.sameAvoid(avoid,set.avoidRequested))return;
+    if(ctl.signal.aborted||!validOffer(d,context)||!ui.sameAvoid(avoid,set.avoidRequested)||!ui.routePlanMatches({origin:p,destination:[d.destination.lat,d.destination.lon],stops},set))return;
     // Refresh the current route only after the same stale-response guards as offers.
     // Older engine snapshots have no refresh capability; preserve their behavior.
     const matching={...set,routes:set.routes.filter(r=>ui.sameAvoid(r.avoidRequested,avoid)&&ui.sameAvoid(r.avoid,original.avoid))};
@@ -633,7 +651,8 @@ function endUi() {
 function arrive() {
   const d = drive;
   const trip = d.session.finish();
-  const before = destinationStats(store.byKind(trip.kind), dest.lat, dest.lon); // history before this trip
+  if(d.roundTrip)trip.roundTrip=true;
+  const before = d.roundTrip?null:destinationStats(oneWayTrips(trip.kind), d.destination.lat, d.destination.lon); // history before this trip
   if (!store.add(trip)) toast('Could not save on this phone (storage is off).');
   endUi(); drive = null; placeFabs(); updateCompass(null);
   voice.say('You have arrived');
@@ -706,9 +725,9 @@ function saveDialogMode(isRoute) {
 function openRouteSave() {
   if(!supportsStops||drive||!dest||addingStop||sheetOpen!=='preview')return;
   closeSave();saveDialogMode(true);
-  savingRoute={id:activeRouteTemplate?.id??null,dest:{...dest},stops:plannedStops.map(p=>p.slice()),...(supportsAvoid?{avoid:plannedAvoid.slice()}: {})};
+  savingRoute={id:activeRouteTemplate?.id??null,dest:{...dest},stops:plannedStops.map(p=>p.slice()),roundTrip:plannedRoundTrip,...(supportsAvoid?{avoid:plannedAvoid.slice()}: {})};
   $('saveName').value=activeRouteTemplate?.name??'';
-  $('saveAddress').textContent=plannedStops.length+' stop'+(plannedStops.length===1?'':'s')+' · '+dest.name+' · saved on this device. Recalculates from your location or chosen start when reopened.';
+  $('saveAddress').textContent=(plannedRoundTrip?'Round trip · ':'')+plannedStops.length+' stop'+(plannedStops.length===1?'':'s')+' · '+dest.name+' · saved on this device. Recalculates from your location or chosen start when reopened.';
   show('saveRemove',!!savingRoute.id);show('saveDialog',true);$('saveName').focus();
 }
 function openSave(p) {
