@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {provider} from '../js/nav/provider.js';
+import {SERVICES as __S} from '../js/config.js';
+// These tests check the no-traffic (OSRM) path; traffic tests set a token themselves.
+__S.mapbox.token = '';
 
 const rawRoute = {
  distance:222,duration:60,bounds:[-94,38,-94,38.002],

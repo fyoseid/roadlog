@@ -35,7 +35,7 @@ function prepareRoute(route) {
     .sort((a, b) => a._atM - b._atM || a._order - b._order)
     .map(({_order, _atM, ...step}, index) => ({...step, index, atM: _atM}));
   return {...route, geometry, coords: geometry, cumM, cum: cumM, distanceM, distance: distanceM,
-    durationS, duration: durationS, steps, _measuredM: measuredM};
+    durationS, duration: durationS, steps, _measuredM: measuredM, _source: route};
 }
 
 export function createNavigator(inputRoute, config = {}) {
@@ -73,7 +73,13 @@ export function createNavigator(inputRoute, config = {}) {
     const fraction = route._measuredM > 0 ? measuredProgress / route._measuredM : 0;
     const providerProgress = fraction * route.distanceM;
     const remainingM = Math.max(0, route.distanceM - providerProgress);
-    const remainingS = Math.max(0, route.durationS * (1 - fraction));
+    let remainingS = Math.max(0, route.durationS * (1 - fraction));
+    // Fresh traffic time from a periodic check (traffic.js refreshTraffic), scaled to what is left since then
+    const live = route._source?.liveTraffic;
+    if (live && finite(live.remainingS) && finite(live.alongM) && measuredProgress >= live.alongM - 50) {
+      const span = Math.max(1, route._measuredM - live.alongM);
+      remainingS = Math.max(0, live.remainingS * clamp((route._measuredM - measuredProgress) / span, 0, 1));
+    }
     const index = stepIndexAt(measuredProgress);
     const step = route.steps[index] || null;
     const nextStep = route.steps[index + 1] || null;
