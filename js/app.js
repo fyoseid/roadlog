@@ -37,7 +37,7 @@ const hudEl = {banner: $('banner'), arrow: $('arrow'), bdist: $('bdist'), binstr
 let me = null;
 const freshMe = () => me && Number.isFinite(me.t) && Date.now()-me.t>=-1000 && Date.now()-me.t< NAV.gpsLostS*1000 && me.acc>=0 && me.acc<=NAV.weakAccuracyM ? me : null;          // latest real GPS position
 let dest = null, route = null, routeOrigin = null, routeSet = null, routeSel = 0, routeReq = null;
-let plannedStops = [], addingStop = false;
+let plannedStops = [], addingStop = false, activeRouteTemplate = null;
 const supportsStops = typeof rerouteEngine.remainingStops === 'function';
 let drive = null;       // the trip in progress
 let addressReq = null, routeError = null;
@@ -160,13 +160,13 @@ function home(filter = '') {
   const past = (lifetime(store.byKind('real'))?.groups || []).map(g => { const t = g.trips.reduce((a, b) => b.arrivedAt > a.arrivedAt ? b : a); return {...g.dest, at: t.arrivedAt, trips: g.trips.length}; });
   const rec = [...places.recent(), ...past].sort((a, b) => b.at - a.at).filter((p, i, a) => a.findIndex(x => hav([x.lat, x.lon], [p.lat, p.lon]) < 150) === i);
   const match = p => !filter || p.name.toLowerCase().includes(filter.toLowerCase());
-  $('results').innerHTML = ui.searchHome({cats: search.CATEGORIES, saved: places.saved().filter(match), recent: rec.filter(match).slice(0, 6), gpsOff: !freshMe(), manual: !!manual, center: searchCenter().ll, tripsAt: p => destinationStats(store.byKind('real'), p.lat, p.lon)?.visits || 0});
+  $('results').innerHTML = ui.searchHome({cats: search.CATEGORIES, savedRoutes: supportsStops?places.savedRoutes().filter(match):[], saved: places.saved().filter(match), recent: rec.filter(match).slice(0, 6), gpsOff: !freshMe(), manual: !!manual, center: searchCenter().ll, tripsAt: p => destinationStats(store.byKind('real'), p.lat, p.lon)?.visits || 0});
   show('results', true);
 }
 function liveRender() {
   const cats = search.suggestCategories(S.q);
   const saved=places.saved().filter(p=>search.norm(p.name).includes(search.norm(S.q))).slice(0,8);
-  $('results').innerHTML = ui.searchLive({q: S.q, cats, saved, items: S.items.slice(0, 8), loading: S.loading, error: S.error, more: S.items.length > 0, source: sourceText(S.center?.source || searchCenter().source), visits: visitsFor});
+  $('results').innerHTML = ui.searchLive({q: S.q, cats, saved, savedRoutes:supportsStops?places.savedRoutes().filter(r=>search.norm(r.name).includes(search.norm(S.q))):[], items: S.items.slice(0, 8), loading: S.loading, error: S.error, more: S.items.length > 0, source: sourceText(S.center?.source || searchCenter().source), visits: visitsFor});
   show('results', true);
 }
 const visitsFor = r => destinationStats(store.byKind('real'), r.lat, r.lon)?.visits || 0;
@@ -258,7 +258,15 @@ function pick(i, from) {
   chooseDest({id:r.id, name: r.name, sub: r.address, hasStreet:r.hasStreet, lat: r.lat, lon: r.lon, category: r.category, status: r.status, distM: r.distM, fromList: S.mode === 'list' || from === 'map'});
 }
 $('results').addEventListener('click', e => {
-  const b = e.target.closest('[data-pick],[data-cat],[data-place],[data-act]'); if (!b) return;
+  const b = e.target.closest('[data-pick],[data-cat],[data-place],[data-saved-route],[data-act]'); if (!b) return;
+  if (b.dataset.savedRoute && supportsStops && !drive) {
+    const template=places.getSavedRoute(b.dataset.savedRoute);
+    if(!template){toast('Saved route is unavailable');return home();}
+    activeRouteTemplate=template;
+    plannedStops=template.stops.map(p=>p.slice());
+    dismissSearch();mv.clearResults();q.value=template.dest.name;show('clear',true);
+    return chooseDest({...template.dest},true);
+  }
   if (b.dataset.pick != null) return pick(+b.dataset.pick, 'live');
   if (b.dataset.cat) { const c = search.CATEGORIES.find(c => c.id === b.dataset.cat); q.value = c.label; show('clear', true); return openList(c.label); }
   if (b.dataset.place) { const p = JSON.parse(b.dataset.place); show('results', false); q.blur(); q.value = p.name; show('clear', true); mv.clearResults(); return chooseDest(p); }
@@ -311,13 +319,13 @@ function renderPreview(extra = {}) {
   const demoHere = store.byKind('demo').filter(t => near(t, dest.lat, dest.lon)).length;
   const from = freshMe() ? hav([me.lat, me.lon], [dest.lat, dest.lon]) : null;
   $('preview').innerHTML = ui.preview({dest, route, routes: routeSet?.routes || [], sel: routeSel, startReal: sp.real || !!freshMe(), hist, pattern: timePattern(hist), demoHere, saved: places.isSaved(dest), fromM: from,
-    gpsNote: sp.real ? '' : sp.manual ? 'This route starts from the point you picked. Turn on location to navigate for real.' : (gpsDenied ? 'Location is off, so this route starts from the middle of the map. Long-press the map to pick your start, or turn on location to navigate.' : 'Waiting for your location, so this route starts from the middle of the map.'), error: routeError, stops:supportsStops?plannedStops:null, addingStop, ...extra});
+    gpsNote: sp.real ? '' : sp.manual ? 'This route starts from the point you picked. Turn on location to navigate for real.' : (gpsDenied ? 'Location is off, so this route starts from the middle of the map. Long-press the map to pick your start, or turn on location to navigate.' : 'Waiting for your location, so this route starts from the middle of the map.'), error: routeError, stops:supportsStops?plannedStops:null, addingStop, routeTemplate:activeRouteTemplate, ...extra});
   placeFabs();
 }
 async function chooseDest(d, keepStops=false) {
   if(drive)return;
   cancelSearch(); addressReq?.abort();
-  if(!keepStops)plannedStops=[]; addingStop=false; mv.setStops(plannedStops);
+  if(!keepStops){plannedStops=[];activeRouteTemplate=null;} addingStop=false; mv.setStops(plannedStops);
   show('results',false); q.blur(); dest = d; routeError = null;
   if(!d.sub || d.hasStreet!==true) {
     const a=addressReq=new AbortController();
@@ -350,7 +358,7 @@ function selectRoute(i, fit) {
   if (fit) mv.fit($('preview').offsetHeight);
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&addingStop){addingStop=false;if(dest&&sheetOpen==='preview')renderPreview();}});
-function clearRoute() { plannedStops=[];addingStop=false;mv.setStops([]); routeError = null; addressReq?.abort(); routeReq?.abort(); route = null; routeSet = null; dest = null; routeOrigin = null; mv.drawRoute(null); mv.setDest(null); sheet(null); }
+function clearRoute() { activeRouteTemplate=null;plannedStops=[];addingStop=false;mv.setStops([]); routeError = null; addressReq?.abort(); routeReq?.abort(); route = null; routeSet = null; dest = null; routeOrigin = null; mv.drawRoute(null); mv.setDest(null); sheet(null); }
 $('preview').addEventListener('click', e => {
   const button=e.target.closest('[data-act]');
   const a = button?.dataset.act;
@@ -360,6 +368,7 @@ $('preview').addEventListener('click', e => {
   if (a === 'close') { clearRoute(); mv.clearResults(); q.value = ''; show('clear', false); }
   if (a === 'back') { const keep = S; clearRoute(); S = keep; listRender(); showMarkers(false); mv.highlight(S.sel); }
   if (a === 'save') openSave(dest);
+  if (a === 'save-route') openRouteSave();
   if (a === 'retry' && dest) chooseDest(dest,true);
   const alt = e.target.closest('[data-route]'); if (alt && routeSet && !addingStop) selectRoute(+alt.dataset.route, false);
   if (a === 'start') { mv.clearResults(); startDrive(false); }
@@ -645,9 +654,24 @@ function updateRoad() {
   const html=roadSignPanel(info);
   if(html!==signPanelHtml){$('roadSignPanel').innerHTML=html;signPanelHtml=html;placeFabs();}
 }
-let saving=null, saveCtl=null;
+let saving=null, saveCtl=null, savingRoute=null;
+function saveDialogMode(isRoute) {
+  $('saveHeading').textContent=isRoute?'Save custom route':'Save a place';
+  $('saveLabel').textContent=isRoute?'Route name':'Location name';
+  $('saveSubmit').textContent=isRoute?'Save route':'Save location';
+  $('saveRemove').textContent=isRoute?'Remove saved route':'Remove saved place';
+  $('saveName').placeholder=isRoute?'Weekend drive, Errands…':'Home, Work, Favorite spot…';
+}
+function openRouteSave() {
+  if(!supportsStops||drive||!dest||addingStop||sheetOpen!=='preview')return;
+  closeSave();saveDialogMode(true);
+  savingRoute={id:activeRouteTemplate?.id??null,dest:{...dest},stops:plannedStops.map(p=>p.slice())};
+  $('saveName').value=activeRouteTemplate?.name??'';
+  $('saveAddress').textContent=plannedStops.length+' stop'+(plannedStops.length===1?'':'s')+' · '+dest.name+' · saved on this device. Recalculates from your location or chosen start when reopened.';
+  show('saveRemove',!!savingRoute.id);show('saveDialog',true);$('saveName').focus();
+}
 function openSave(p) {
-  if(!p||drive)return; saveCtl?.abort();
+  if(!p||drive)return; closeSave();saveDialogMode(false);
   saving={...p};
   const old=places.findSaved(p);
   $('saveName').value=old?.name || (p.name==='Dropped pin'||p.name==='Current location'?'':p.name);
@@ -658,22 +682,34 @@ function openSave(p) {
     search.reverse(p,c.signal,true).then(addr=>{if(saveCtl===c&&!c.signal.aborted&&saving&&addr){saving.sub=addr;saving.hasStreet=true;$('saveAddress').textContent=addr;}}).catch(()=>{});
   }
 }
-function closeSave(){saveCtl?.abort();saveCtl=null;saving=null;show('saveDialog',false);}
+function closeSave(){saveCtl?.abort();saveCtl=null;saving=null;savingRoute=null;show('saveDialog',false);}
 function openSaveHere(){
   const fix=freshMe();const center=mv.map.getCenter();
   openSave({name:fix?'Current location':manual?'Dropped pin':'Map center',lat:fix?.lat??manual?.lat??center.lat,lon:fix?.lon??manual?.lon??center.lng,sub:'',hasStreet:false});
 }
 $('savedbtn').addEventListener('click',()=>{q.value='';show('clear',false);cancelSearch();home();});
 $('saveCancel').addEventListener('click',closeSave);
-$('saveForm').addEventListener('submit',e=>{e.preventDefault();if(!saving)return;
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('saveDialog').classList.contains('hide')){e.preventDefault();closeSave();}});
+$('saveForm').addEventListener('submit',e=>{e.preventDefault();
   const name=$('saveName').value.trim();
+  if(savingRoute){
+    const result=places.saveRoute({...savingRoute,name});
+    if(!result){toast('Could not save route. Check the name or available storage (50 routes maximum).');return;}
+    activeRouteTemplate=result;closeSave();if(dest&&sheetOpen==='preview')renderPreview();toast('Route saved');return;
+  }
+  if(!saving)return;
   const p=saving;
   if(!places.saveNamed(p,name)){toast('Could not save location. Check the name or storage.');return;}
   if(dest&&((p.id&&p.id===dest.id)||hav([p.lat,p.lon],[dest.lat,dest.lon])<25)){dest.name=name;dest.sub=p.sub||dest.sub;dest.hasStreet=p.hasStreet||dest.hasStreet;q.value=name;renderPreview();}
   else home();
   closeSave();toast('Location saved');
 });
-$('saveRemove').addEventListener('click',()=>{if(saving&&places.removeSaved(saving)){closeSave();if(dest&&sheetOpen==='preview')renderPreview();else home();toast('Saved place removed');}});
+$('saveRemove').addEventListener('click',()=>{
+  if(savingRoute){
+    if(!places.removeSavedRoute(savingRoute.id)){toast('Could not remove saved route');return;}
+    activeRouteTemplate=null;closeSave();if(dest&&sheetOpen==='preview')renderPreview();toast('Saved route removed');return;
+  }
+  if(saving&&places.removeSaved(saving)){closeSave();if(dest&&sheetOpen==='preview')renderPreview();else home();toast('Saved place removed');}});
 function renderMute() {
   $('mute').innerHTML = voice.on ? '<svg viewBox="0 0 24 24" fill="none" stroke="#0b3d3a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>'
     : '<svg viewBox="0 0 24 24" fill="none" stroke="#b3261e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l5 6M22 9l-5 6"/></svg>';

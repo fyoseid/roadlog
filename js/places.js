@@ -37,3 +37,32 @@ export function updateSavedAddress(p, address) {
   list[i] = {...list[i], sub:address, hasStreet:true};
   return write(K_SAVED,list);
 }
+
+// Route templates are local planning preferences, not trips or cached navigation.
+// They retain ordered stops and a destination, never the current GPS origin.
+const K_ROUTES = 'roadlog.routes.v1';
+const validPoint = p => Array.isArray(p) && p.length === 2 &&
+  Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0])<=90 && Math.abs(p[1])<=180;
+const validStops = s => Array.isArray(s) && s.length<=8 && s.every(validPoint);
+const validDest = d => d && typeof d.name==='string' && d.name.trim() && validPoint([d.lat,d.lon]);
+const validTemplate = r => r && typeof r.id==='string' && r.id && typeof r.name==='string' &&
+  r.name.trim() && validDest(r.dest) && validStops(r.stops);
+export const savedRoutes = () => read(K_ROUTES).filter(validTemplate);
+export const getSavedRoute = id => savedRoutes().find(r=>r.id===id);
+export function saveRoute({id=null,name,dest,stops}={}) {
+  name=String(name??'').trim().slice(0,80);
+  if(!name||!validDest(dest)||!validStops(stops))return null;
+  const list=savedRoutes();
+  if(id && !list.some(r=>r.id===id))return null;
+  if(!id && list.length>=50)return null;
+  if(!id) {
+    do {id=globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);}
+    while(list.some(r=>r.id===id));
+  }
+  const entry={id,name,dest:slim(dest),stops:stops.map(p=>p.slice()),at:Date.now()};
+  return write(K_ROUTES,[entry,...list.filter(r=>r.id!==id)])?entry:null;
+}
+export function removeSavedRoute(id) {
+  const list=savedRoutes();
+  return list.some(r=>r.id===id)&&write(K_ROUTES,list.filter(r=>r.id!==id));
+}
