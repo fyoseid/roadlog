@@ -461,3 +461,18 @@ test('mocked out-and-back provider route navigates from start through turnaround
    assert.deepEqual([routeEnd(start,dest,true).lat,routeEnd(start,dest,true).lon],start.ll);
  }finally{sim?.stop();globalThis.fetch=oldFetch;SERVICES.mapbox.token=oldToken;}
 });
+
+import {reportInteractionAllowed, reportCanCommit} from '../js/ui.js';
+test('manual report interactions blocked during navigation or observed movement',()=>{
+ assert.equal(reportInteractionAllowed(true,null),false);
+ assert.equal(reportInteractionAllowed(true,{speed:0}),false);
+ assert.equal(reportInteractionAllowed(false,{speed:1}),false);
+ assert.equal(reportInteractionAllowed(false,{speed:12}),false);
+ assert.equal(reportInteractionAllowed(false,{speed:0}),true);
+ assert.equal(reportInteractionAllowed(false,null),true);
+});
+test('local reports and votes require parked acknowledgement and explicit selection',()=>{
+ const ready={allowed:true,parked:true,selected:'crash'};
+ assert.equal(reportCanCommit(ready),true);
+ for(const change of [{allowed:false},{parked:false},{parked:1},{selected:null},{selected:''}]) assert.equal(reportCanCommit({...ready,...change}),false);
+});
