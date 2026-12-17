@@ -20,3 +20,16 @@ jobs:
       - name: Swift engine bridge tests (JavaScriptCore)
         working-directory: ios/RoadlogKit
         run: swift test
+
+  app-build:
+    runs-on: macos-15
+    needs: engine-on-macos
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Build for iPhone Simulator (no signing)
+        working-directory: ios
+        run: xcodebuild -project Roadlog.xcodeproj -scheme Roadlog -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build | tail -n 60; exit ${PIPESTATUS[0]}
