@@ -91,6 +91,23 @@ $('reportCard').addEventListener('click', e => {
   $('reportCard').close(); drawReports();
 });
 setInterval(drawReports, 60000);
+// Map symbol filters (3A): remembered on this phone.
+const LAYERS_KEY = 'roadlog.mapLayers.v1';
+function loadLayers() { try { return {signs: true, reports: true, ...JSON.parse(localStorage.getItem(LAYERS_KEY) || '{}')}; } catch { return {signs: true, reports: true}; } }
+function applyLayers() {
+  const v = loadLayers();
+  for (const k of ['signs', 'reports']) { mv.setLayerVisible(k, v[k] !== false); const b = $('layersDialog').querySelector(`[data-layer="${k}"]`); if (b) b.setAttribute('aria-pressed', String(v[k] !== false)); }
+}
+$('layersbtn').addEventListener('click', () => { applyLayers(); $('layersDialog').showModal(); });
+$('layersDialog').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.reportClose !== undefined) { $('layersDialog').close(); return; }
+  const k = b.dataset.layer; if (!k) return;
+  const v = loadLayers(); v[k] = !(v[k] !== false);
+  try { localStorage.setItem(LAYERS_KEY, JSON.stringify(v)); } catch {}
+  applyLayers();
+});
+applyLayers();
 setTimeout(drawReports, 0);
 // While driving: one heads-up per report on the route ahead (visual + short voice line).
 function checkReportsAhead(d, st) {
@@ -393,10 +410,19 @@ function renderPreview(extra = {}) {
   const prediction=route&&!plannedRoundTrip?predictTrip(realTrips,dest.lat,dest.lon,new Date(),route.durationS):null;
   const demoHere = oneWayTrips('demo').filter(t => near(t, dest.lat, dest.lon)).length;
   const from = freshMe() ? hav([me.lat, me.lon], [dest.lat, dest.lon]) : null;
-  $('preview').innerHTML = ui.preview({dest, route, routes: routeSet?.routes || [], sel: routeSel, startReal: plannedOrigin?ui.atPlannedStart(sp,freshMe()):sp.real || !!freshMe(), hist, pattern: timePattern(hist), prediction, demoHere, saved: places.isSaved(dest), fromM: from,
+  $('preview').innerHTML = ui.preview({dest, route, routes: routeSet?.routes || [], sel: routeSel, startReal: plannedOrigin?ui.atPlannedStart(sp,freshMe()):sp.real || !!freshMe(), hist, pattern: timePattern(hist), prediction, trafficAgeMs:ui.trafficDataAge(route,null,routeSet?.requestedAt), demoHere, saved: places.isSaved(dest), fromM: from,
     gpsNote: plannedOrigin&&!ui.atPlannedStart(sp,freshMe()) ? (freshMe()?'Start navigation when you are near the planned start, or use your current location as the start.':'Turn on location and move near the planned start to navigate.') : sp.real ? '' : sp.manual ? 'This route starts from the point you picked. Turn on location to navigate for real.' : (gpsDenied ? 'Location is off, so this route starts from the middle of the map. Long-press the map to pick your start, or turn on location to navigate.' : 'Waiting for your location, so this route starts from the middle of the map.'), error: routeError, stops:supportsStops?plannedStops:null, addingStop, avoid:supportsAvoid?plannedAvoid:null, routeTemplate:activeRouteTemplate, planOptions:supportsPlans?{roundTrip:plannedRoundTrip,fixed:!!plannedOrigin,originName:(sp.name==='Your location'?'Selected starting point':sp.name)+' ('+sp.ll.map(v=>v.toFixed(5)).join(', ')+')',hasGps:!!freshMe()}:null, ...extra});
   placeFabs();
 }
+function updatePreviewTraffic() {
+  if(drive||sheetOpen!=='preview'||!route)return;
+  const age=ui.trafficDataAge(route,null,routeSet?.requestedAt);
+  const el=$('previewTraffic'), html=ui.trafficPreview(route,age);
+  if(el&&el.innerHTML!==html)el.innerHTML=html;
+  mv.setTrafficPresentation(route,ui.trafficFresh(age));
+}
+setInterval(updatePreviewTraffic,30000);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')updatePreviewTraffic();});
 async function chooseDest(d, keepStops=false) {
   if(drive)return;
   cancelSearch(); addressReq?.abort();
@@ -433,6 +459,7 @@ async function chooseDest(d, keepStops=false) {
 function selectRoute(i, fit) {
   routeError = null; routeSel = i; route = routeSet.routes[i];
   mv.drawRoutes(routeSet.routes, i, k => {if(!addingStop)selectRoute(k, false);});
+  mv.setTrafficPresentation(route,ui.trafficFresh(ui.trafficDataAge(route,null,routeSet.requestedAt)));
   mv.setRoadSigns(route.routeSigns||[],route); signsKey=''; // lights and signs along the chosen route (Mapbox)
   renderPreview();
   if (fit) mv.fit($('preview').offsetHeight);
@@ -493,10 +520,11 @@ async function startDrive(demo) {
     nav: createNavigator(route, NAV), guide: createSpokenGuidance({voice}), gps: null, gotFix: false, arriveHits: 0, watch: null};
   const owner=drive;
   drive.road=roadInfo.createRoadInfo({onUpdate:()=>{if(drive===owner)updateRoad();}});
-  drive.latestFix=null; drive.latestState=null; drive.trafficAt=routeSet?.requestedAt??Date.now();
+  drive.latestFix=null; drive.latestState=null; drive.trafficAt=routeSet?.requestedAt??null;
   // Traffic is optional; initialize again if a later reroute recovers from OSRM.
   ui.ensureTrafficMonitor(drive, () => drive===owner);
   mv.setDest(destination); mv.setStops([]); mv.drawRoute(route,!demo); // only the chosen route while driving
+  mv.setTrafficPresentation(route,!demo&&ui.trafficFresh(ui.trafficDataAge(route,null,drive.trafficAt)));
   sheet(null); show('results', false);
   document.body.classList.add('driving');
   show('top', false); show('fabs', false); show('banner', true); show('navbar', true); showRouteInfo('', route); show('mute', true); renderMute();
@@ -616,7 +644,7 @@ async function reroute(p, heading) {
     if(!ui.sameAvoid(avoid,r.avoidRequested)){toast('Updated route did not preserve avoid choices. Keeping the current route.');return;}
     d.route = r; route = r; routeSet=set; routeSel=0; routeOrigin={ll:p,real:true};
     d.arriveHits=0;d.nav.setRoute(r); d.guide.reset();d.gapEst?.reset();mv.drawRoute(r);
-    d.trafficAt=set.requestedAt??Date.now();ui.ensureTrafficMonitor(d, () => drive===d);updateTraffic(d);
+    d.trafficAt=set.requestedAt??null;ui.ensureTrafficMonitor(d, () => drive===d);updateTraffic(d);
     updateRoad(); // clear the old-route signs until a state for the replacement route arrives
     showRouteInfo(set.routes.length===1?'Route updated · 1 route available':`Fastest estimate selected · ${set.routes.length} routes compared`,r);
     voice.say('Route updated'); ok = true;
@@ -641,16 +669,19 @@ function clearTrafficOffer(d,abort=false) {
   show('trafficOffer',false);
 }
 function validOffer(d, offer) {
-  return !!offer && trafficReady(d) && d.route===offer.original && Date.now()-offer.at<=30000 &&
+  return !!offer && trafficReady(d) && d.route===offer.original && Date.now()-offer.at>=0 && Date.now()-offer.at<=30000 &&
     hav(offer.from,[d.latestFix.lat,d.latestFix.lon])<=75 &&
     ui.sameStops(offer.stops,rerouteEngine.remainingStops?.(d.route,d.latestState)??[]);
 }
 function updateTraffic(d) {
   const ready=trafficReady(d);
   const data=ready&&d.trafficApi?d.trafficApi.trafficAhead(d.route,d.latestState):null;
-  const label=ui.trafficDelayText(d?.route,d?.latestState,data,d?.demo,Date.now()-(ui.trafficSnapshot(d?.route,d?.latestState?.alongM)?.at??d?.trafficAt??Date.now()));
-  $('trafficDelay').textContent=label;show('trafficDelay',!!label);
-  const legend=ready?ui.trafficLegend(d.route,d.latestState.alongM):'';if($('trafficLegend').innerHTML!==legend)$('trafficLegend').innerHTML=legend;show('trafficLegend',!!legend);
+  const along=d?.latestStateRoute===d?.route?d?.latestState?.alongM:null;
+  const age=ui.trafficDataAge(d?.route,along,d?.trafficAt);
+  const {label,legend,colors}=ui.drivingTrafficView({route:d?.route,state:d?.latestState,data,demo:d?.demo,ageMs:age,ready});
+  if($('trafficDelay').textContent!==label)$('trafficDelay').textContent=label;show('trafficDelay',!!label);
+  if($('trafficLegend').innerHTML!==legend)$('trafficLegend').innerHTML=legend;show('trafficLegend',!!legend);
+  if(d?.route)mv.setTrafficPresentation(d.route,colors,along);
   if(d?.trafficOffer&&!validOffer(d,d.trafficOffer)){d.monitor?.decline(Date.now());clearTrafficOffer(d);}
   if(!ready&&d?.trafficCtl)d.trafficCtl.abort();
 }
@@ -662,7 +693,7 @@ async function checkTraffic(d,p,heading) {
     const set=await routing.routes(p,[d.destination.lat,d.destination.lon],{alternatives:true,heading,stops,avoid,signal:ctl.signal,tries:1});
     if (d.roundTrip && stops.length && routing.markRoundTrip) routing.markRoundTrip(set, dest?.name);
     const context={original,from:p,stops,at:started};
-    if(ctl.signal.aborted||!validOffer(d,context)||!ui.sameAvoid(avoid,set.avoidRequested)||!ui.routePlanMatches({origin:p,destination:[d.destination.lat,d.destination.lon],stops},set))return;
+    if(ctl.signal.aborted||!validOffer(d,context)||!ui.sameAvoid(avoid,set.avoidRequested)||!ui.routePlanMatches({origin:p,destination:[d.destination.lat,d.destination.lon],stops},set)||!ui.trafficResponseMatches(set,p,[d.destination.lat,d.destination.lon],stops)||!ui.trafficFresh(ui.trafficDataAge(null,null,set.requestedAt)))return;
     // Refresh the current route only after the same stale-response guards as offers.
     // Older engine snapshots have no refresh capability; preserve their behavior.
     const matching={...set,routes:set.routes.filter(r=>ui.sameAvoid(r.avoidRequested,avoid)&&ui.sameAvoid(r.avoid,original.avoid))};
@@ -674,20 +705,21 @@ async function checkTraffic(d,p,heading) {
     if(!eligible.routes.length)return;
     const offer=d.monitor.evaluate(original,d.latestState,eligible);
     if(!offer?.route?.trafficAware||!ui.sameStops(stops,offer.route.stops??[]))return;
+    const message=ui.trafficOfferText(offer,ui.trafficDataAge(original,d.latestState.alongM,d.trafficAt));if(!message)return;
     d.trafficOffer={...context,offer,set};
-    $('trafficOfferText').textContent='Faster route: saves about '+Math.round(offer.savingS/60)+' min';
+    $('trafficOfferText').textContent=message;
     show('trafficOffer',true);placeFabs();
   }catch{}finally{if(d.trafficCtl===ctl)d.trafficCtl=null;}
 }
 $('trafficKeep').addEventListener('click',()=>{if(drive){drive.monitor?.decline(Date.now());clearTrafficOffer(drive);placeFabs();}});
 $('trafficSwitch').addEventListener('click',()=>{
   const d=drive, choice=d?.trafficOffer;
-  if(!validOffer(d,choice)){clearTrafficOffer(d);return;}
+  if(!validOffer(d,choice)){clearTrafficOffer(d);placeFabs();return;}
   const r=choice.offer.route;
   d.monitor.decline(Date.now());clearTrafficOffer(d,true);
   d.route=r;route=r;routeSet=choice.set;routeSel=choice.set.routes.indexOf(r);routeOrigin={ll:choice.from,real:true};
   d.arriveHits=0;d.nav.setRoute(r);d.guide.reset();d.gapEst?.reset();mv.drawRoute(r);
-  d.trafficAt=choice.set.requestedAt??Date.now();updateRoad();updateTraffic(d);
+  d.trafficAt=choice.set.requestedAt??null;updateRoad();updateTraffic(d);
   showRouteInfo('Faster route selected',r);voice.say('Route updated');placeFabs();
 });
 function endUi() {
