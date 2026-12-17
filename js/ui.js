@@ -17,6 +17,18 @@ export function placeAddress(p) {
 export const sameStops = (a,b) => Array.isArray(a) && Array.isArray(b) && a.length===b.length && a.every((p,i)=>Array.isArray(p)&&Array.isArray(b[i])&&p.length===2&&p[0]===b[i][0]&&p[1]===b[i][1]);
 const demoChip = '<span class="chip">Demo drive</span>';
 
+// Keep the mapped value, visible warning and accessible description in sync.
+export function renderSpeedLimit({sign,value,warning}, limit=null, over=false) {
+  const known = Number.isFinite(limit) && limit > 0;
+  const active = known && over === true;
+  value.textContent = known ? String(limit) : '–';
+  sign.classList.toggle('over', active);
+  warning.classList.toggle('hide', !active);
+  sign.setAttribute('aria-label', known
+    ? (active ? 'Over the mapped speed limit: ' : 'Mapped speed limit: ') + limit + ' mph'
+    : 'Mapped speed limit unavailable');
+}
+
 // ---- turn arrows ----
 const ANG = {'sharp_left': -135, 'left': -90, 'slight_left': -40, 'straight': 0, 'slight_right': 40, 'right': 90, 'sharp_right': 135};
 // Lane arrows for the next maneuver: lanes that work for the route are bright, the others dim.
@@ -25,8 +37,12 @@ export function laneRow(lanes) {
   const st = 'stroke="currentColor" stroke-width="4.5" fill="none" stroke-linecap="round" stroke-linejoin="round"';
   const one = d => d === 'uturn' ? `<path d="M30 42V18a8 8 0 0 0-16 0v10" ${st}/><path d="M8 23l6 6 6-6" ${st}/>`
     : `<g transform="rotate(${ANG[d] ?? 0} 24 26)"><path d="M24 43V10M13 21 24 10l11 11" ${st}/></g>`;
-  const ok = lanes.filter(l => l.valid).length;
-  return `<span class="sr-only">Use ${ok === 1 ? 'the highlighted lane' : 'one of the ' + ok + ' highlighted lanes'}</span>` +
+  const usable = lanes.flatMap((l, i) => l.valid === true ? [i + 1] : []);
+  if (!usable.length || usable.length === lanes.length) return '';
+  const ok = usable.length;
+  // The visual highlight is not meaningful to screen readers: announce actual lane positions.
+  const positions = ok === 1 ? 'lane ' + usable[0] : 'lanes ' + usable.join(', ');
+  return `<span class="sr-only">Use ${ok === 1 ? 'the highlighted lane' : 'one of the ' + ok + ' highlighted lanes'}: ${positions} of ${lanes.length}, counting from the left.</span>` +
     lanes.map(l => `<span class="lane${l.valid ? ' ok' : ''}" aria-hidden="true"><svg viewBox="0 0 48 48">${l.dirs.slice(0, 2).map(one).join('')}</svg></span>`).join('');
 }
 export function arrowSvg(s) {
@@ -90,15 +106,36 @@ export function avoidNotice(route) {
 export function respectsAvoid(route,wanted) {
   return sameAvoid(route?.avoidRequested,wanted) && sameAvoid(route?.avoid,wanted) && !route?.avoidRelaxed;
 }
+// Compare the provider's returned routes; no implied coverage beyond these options.
+export function routeChoiceCards(routes, selected) {
+  if (!Array.isArray(routes) || routes.length < 2) return '';
+  const estimates=routes.map(r=>previewMinutes(r.durationS)).filter(v=>v!==null);
+  const fastest=estimates.length?Math.min(...estimates):null;
+  return `<section class="route-comparison" aria-label="Compare available routes"><h3>Compare routes</h3><div class="alts" role="radiogroup" aria-label="Available routes">${routes.map((r,i)=>{
+    const labels=(r.labels||[]).filter(x=>x==='fastest'||x==='shortest').map(x=>x==='fastest'?'Fastest':'Shortest');
+    const mins=previewMinutes(r.durationS);
+    const delta=fastest===null||mins===null?null:mins-fastest;
+    const diff=delta===null||labels.includes('Fastest')?'':delta===0?'Same rounded ETA':'+'+delta+' min vs fastest';
+    return `<button class="alt${i===selected?' on':''}" data-route="${i}" role="radio" aria-checked="${i===selected}"><span class="route-choice-title">${labels.length?labels.join(' · '):'Alternative '+(i+1)}</span><b class="num">${f.dur(r.durationS)}</b><span class="num">${f.dist(r.distanceM)}</span><small>${f.esc(r.summary||'Route '+(i+1))}</small>${diff?`<span class="route-difference">${diff}</span>`:''}</button>`;
+  }).join('')}</div></section>`;
+}
+export function personalTripEstimate(prediction) {
+  if (!prediction || !Number.isInteger(prediction.n) || prediction.n<3 ||
+      ![prediction.medianS,prediction.lowS,prediction.highS].every(v=>Number.isFinite(v)&&v>0)) return '';
+  const typical=f.dur(prediction.medianS), lo=f.dur(prediction.lowS), hi=f.dur(prediction.highS);
+  const sample=prediction.scope==='same_time'?'similar time of day':'all times';
+  return `<div class="personal-estimate"><strong>Your typical trip here</strong><b class="num">${typical}</b><small>${lo===hi?'Middle half: '+lo:'Middle half: '+lo+'–'+hi} · ${prediction.n} real trips (${sample}).</small><small>History for this destination, not a live ETA. Starting points may differ.</small></div>`;
+}
+
 // ---- destination preview: current route estimate, then personal history ----
-export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, hist, pattern, demoHere, error, saved, fromM, stops=null, addingStop=false, avoid=null, routeTemplate=null}) {
+export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, hist, pattern, demoHere, error, saved, fromM, stops=null, addingStop=false, avoid=null, routeTemplate=null, prediction=null}) {
   let top;
   if (error) top = `<p class="muted" style="margin-top:12px">${f.esc(error)}</p><div class="btns"><button class="ghost" data-act="retry">Try again</button></div>`;
   else if (!route) top = '<div class="big" style="margin-top:12px"><span class="t num" style="color:#a7b1af">…</span><span class="e">Finding the best route</span></div>';
   else top = `<h3 style="margin-top:14px">This route now</h3>
     <div class="big"><span class="t num">${f.dur(route.duration)}</span><span class="d num">${f.dist(route.distance)}</span><span class="e">Arrive ${f.time(Date.now() + route.duration * 1000)}</span></div>
     ${route.summary ? `<div class="via">via ${f.esc(route.summary)}</div>` : ''}
-    ${routes.length > 1 ? `<div class="alts" role="radiogroup" aria-label="Routes">${routes.map((r, i) => `<button class="alt${i === sel ? ' on' : ''}" data-route="${i}" role="radio" aria-checked="${i === sel}"><b class="num">${f.dur(r.durationS)}</b><span class="num">${f.dist(r.distanceM)}</span><small>${i === 0 ? 'Fastest · ' : ''}${f.esc(r.summary || 'Route ' + (i + 1))}</small></button>`).join('')}</div>` : ''}
+    ${routeChoiceCards(routes,sel)}
     ${trafficPreview(route)}${avoidNotice(route)?`<p class="avoid-warning" role="status">${f.esc(avoidNotice(route))}</p>`:''}`;
 
   let mem;
@@ -123,7 +160,7 @@ export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, 
   const back = dest.fromList ? '<button class="iconbtn" data-act="back" aria-label="Back to results"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' : '';
   return `<button class="grab" type="button" aria-label="Swipe up to expand or down to collapse"></button><div class="head">${back}<div style="flex:1"><h2>${f.esc(dest.name)}</h2>${meta ? `<p class="sub">${f.esc(meta)}</p>` : ''}<p class="sub">${f.esc(placeAddress(dest))}</p>
       ${dest.status ? `<p class="sub"><em class="${dest.status.open ? 'op' : 'cl'}" style="font-style:normal;font-weight:600">${f.esc(dest.status.text)}</em></p>` : ''}</div>
-    <button class="iconbtn" data-act="save" aria-label="${saved ? 'Edit saved location' : 'Save and name this place'}" title="${saved?'Edit saved location':'Save location'}">${starIcon(saved)}</button>${closeBtn}</div>${stops===null?'':stopEditor(stops,addingStop)}${avoid===null?'':avoidOptions(avoid)}${stops===null||addingStop?'':routeTemplateControl(routeTemplate)}${top}${btns}${mem}`;
+    <button class="iconbtn" data-act="save" aria-label="${saved ? 'Edit saved location' : 'Save and name this place'}" title="${saved?'Edit saved location':'Save location'}">${starIcon(saved)}</button>${closeBtn}</div>${top}${btns}${route?personalTripEstimate(prediction):''}${stops!==null||avoid!==null?`<section class="planning-options" aria-label="Plan your route">${stops===null?'':stopEditor(stops,addingStop)}${avoid===null?'':avoidOptions(avoid)}${stops===null||addingStop?'':routeTemplateControl(routeTemplate)}</section>`:''}${mem}`;
 }
 
 // Load the optional Claude engine only when a real drive has a traffic-aware
@@ -331,12 +368,21 @@ export function routeTemplateControl(template) {
 export function savedRouteRows(routes=[]) {
   return routes.length ? `<div class="note">Saved routes</div>${routes.map(r=>`<button class="res" data-saved-route="${f.esc(r.id)}"><span class="ic theme-violet">${icon('')}</span><span class="tx"><b>${f.esc(r.name)}</b><small>${r.stops.length} stop${r.stops.length===1?'':'s'} · ${f.esc(r.dest.name)}</small></span></button>`).join('')}` : '';
 }
+export function discoveryCategories(cats=[]) {
+  const priority=['fuel','coffee','restaurant','parking'];
+  const quick=priority.flatMap(id=>cats.filter(c=>c.id===id));
+  const other=cats.filter(c=>!priority.includes(c.id));
+  const chip=c=>`<button class="chipbtn" data-cat="${f.esc(c.id)}">${icon(c.id)}${f.esc(c.chip)}</button>`;
+  return cats.length?`<section class="discover-places" aria-label="Find places nearby"><div class="note">Find nearby</div><div class="chips">${quick.map(chip).join('')}</div>${other.length?`<details class="discovery-more"><summary>More categories</summary><div class="chips">${other.map(chip).join('')}</div></details>`:''}</section>`:'';
+}
+export const privacyDetails = () => `<details class="map-privacy"><summary>Privacy &amp; map data</summary><p>RoadLog keeps saved places and trip history in this browser. Search terms and locations are sent to map and routing services when needed. Results are not sponsored; mapped places and hours may be incomplete. No verified business ratings are available.</p></details>`;
 export function searchHome({cats, saved, recent, gpsOff, manual, tripsAt, savedRoutes=[]}) {
   const place = p => `<button class="res" data-place="${f.esc(JSON.stringify({id:p.id || '',originalName:p.originalName || p.name,name: p.name, sub: p.sub || '', hasStreet: p.hasStreet === true, lat: p.lat, lon: p.lon, category: p.category || ''}))}"><span class="ic">${p.star ? starIcon(true) : clockIcon}</span><span class="tx"><b>${f.esc(p.name)}</b><small>${f.esc(placeAddress(p))}</small>${tripsAt(p) ? `<small class="st"><em class="hv">${tripsAt(p)} past trip${tripsAt(p) > 1 ? 's' : ''}</em></small>` : ''}</span></button>`;
-  return `<button class="res savehere" data-act="savehere"><span class="ic theme-violet">${starIcon(true)}</span><span class="tx"><b>Save current location</b><small>${gpsOff?'Save map center instead':'Give this spot a custom name'}</small></span></button><div class="chips">${cats.slice(0, 12).map(c => `<button class="chipbtn" data-cat="${c.id}">${icon(c.id)}${f.esc(c.chip)}</button>`).join('')}</div>
+  return `<button class="res savehere" data-act="savehere"><span class="ic theme-violet">${starIcon(true)}</span><span class="tx"><b>Save current location</b><small>${gpsOff?'Save map center instead':'Give this spot a custom name'}</small></span></button>
     ${gpsOff ? `<div class="note">${manual ? 'Searching from the point you picked.' : 'Location is off, so searches use the map center. Long-press the map to set where you are.'}</div>` : ''}
     ${savedRouteRows(savedRoutes)}${saved.length ? `<div class="note">Saved</div>${saved.map(p => place({...p, star: true})).join('')}` : ''}
     ${recent.length ? `<div class="note">Recent</div>${recent.map(place).join('')}` : ''}
+    ${discoveryCategories(cats)}${privacyDetails()}
     ${!saved.length && !recent.length && !savedRoutes.length ? '<div class="note">Search for a business, a type of place like "gas", or an address.</div>' : ''}`;
 }
 

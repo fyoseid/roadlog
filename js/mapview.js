@@ -2,7 +2,7 @@
 import {SERVICES} from './config.js';
 import {roadlogStyle} from './mapstyle.js';
 import {signVisual} from './road-sign-ui.js';
-import {pointAt} from './geo.js';
+import {pointAt, hav} from './geo.js';
 import {trafficSnapshot} from './ui.js';
 
 const ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · <a href="https://project-osrm.org">OSRM</a> · <a href="https://photon.komoot.io">Photon</a>';
@@ -81,6 +81,24 @@ export function trafficGeometry(route, part, fromM=part.fromM) {
   for(let i=lo;i<route.cum.length&&route.cum[i]<part.toM;i++) points.push(route.coords[i]);
   points.push(pointAt(route,part.toM));return points;
 }
+// Presentation only: route-confirmed signs use their ordered distance along
+// the active polyline. Keep off-route/unknown signs at their mapped location.
+export function roadSignMarkerPoint(sign, route) {
+  const valid = p => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) &&
+    Math.abs(p[0]) <= 90 && Number.isFinite(p[1]) && Math.abs(p[1]) <= 180;
+  const raw = [sign?.lat, sign?.lon];
+  if (!valid(raw)) return null;
+  const d = sign?.atM;
+  if (sign.source !== 'route' || sign.direction !== 'matches' ||
+      !Number.isFinite(d) || !Array.isArray(route?.coords) || !Array.isArray(route?.cum) ||
+      route.coords.length < 2 || route.coords.length !== route.cum.length ||
+      d < 0 || !Number.isFinite(route.cum.at(-1)) || d > route.cum.at(-1)) return raw;
+  try {
+    const p = pointAt(route, d);
+    return valid(p) && hav(raw, p) <= 25 ? p : raw;
+  } catch { return raw; }
+}
+
 export function createMapView(el) {
   const container = typeof el === 'string' ? document.getElementById(el) : el;
   const map = L.map(container, {zoomControl: false}).setView([39.5, -98.35], 4);
@@ -125,15 +143,16 @@ export function createMapView(el) {
       else { me.setLatLng(ll); if (navMode) me.setIcon(icon); }
       if (!navMode && accuracy) { if (!acc) acc = L.circle(ll, {radius: accuracy, color: '#1f7cf2', weight: 1, fillOpacity: .07, interactive: false}).addTo(map); else acc.setLatLng(ll).setRadius(accuracy); }
     },
-    setRoadSigns(signs) {
+    setRoadSigns(signs, route = null) {
       if (roadLayer) map.removeLayer(roadLayer);
       roadLayer=null;
       if (!signs?.length) return;
       roadLayer=L.layerGroup().addTo(map);
       for (const sign of signs) {
-        const visual=signVisual(sign.type);
-        if(!visual || !Number.isFinite(sign.lat)||!Number.isFinite(sign.lon)) continue;
-        L.marker([sign.lat,sign.lon],{interactive:false,keyboard:false,title:'Mapped '+visual.label.toLowerCase()+(sign.type==='level_crossing'&&sign.gates===true?' · mapped gates':'')+' (not live)',icon:L.divIcon({className:'road-symbol',html:visual.html,iconSize:[28,28],iconAnchor:[14,14]})}).addTo(roadLayer);
+        const visual=signVisual(sign?.type);
+        const point=roadSignMarkerPoint(sign,route);
+        if(!visual || !point) continue;
+        L.marker(point,{interactive:false,keyboard:false,zIndexOffset:250,title:'Mapped '+visual.label.toLowerCase()+(sign.type==='level_crossing'&&sign.gates===true?' · mapped gates':'')+' (not live)',icon:L.divIcon({className:'road-symbol',html:visual.html,iconSize:[30,34],iconAnchor:[15,17]})}).addTo(roadLayer);
       }
     },
     clearMe() { if (me) map.removeLayer(me); if (acc) map.removeLayer(acc); me = acc = null; },
