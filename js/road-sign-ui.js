@@ -21,8 +21,18 @@ const empty = state => ({limit:null,mapSigns:[],upcoming:[],status:{state,ageMs:
 // the separate road-data service is down, and merged with its signs when it works.
 const limitOn = (route, alongM) => { const r = (route?.speedLimits || []).find(x => alongM >= x.fromM && alongM < x.toM); return r && Number.isFinite(r.limit) ? r.limit : null; };
 const sameSpot = (a, b) => a.type === b.type && hav([a.lat, a.lon], [b.lat, b.lon]) <= 30;
+function demoView(fix,state,route) {
+  const signs=Array.isArray(route?.routeSigns) ? route.routeSigns.filter(knownSign) : [];
+  if(!signs.length && !route?.speedLimits?.length) return empty('demo');
+  if(!validFix(fix) || !Number.isFinite(state?.alongM)) return {...empty('demo'),status:{state:'route',ageMs:null}};
+  const a=state.alongM;
+  const mapSigns=signs.filter(s=>s.atM>=a-50&&s.atM<=a+2000);
+  const upcoming=signs.filter(s=>s.atM>=a&&s.atM-a<=600).map(s=>({...s,distM:Math.round(s.atM-a)}));
+  return {mapSigns,limit:limitOn(route,a),upcoming,status:{state:'route',ageMs:null}};
+}
 export function roadSignView({road,tracker,fix,state,demo=false,routeMatches=true,route=null}) {
-  if(demo) return empty('demo');
+  // Demo: no road-data lookups, but the route's own lights, signs and limits (Mapbox) are shown.
+  if(demo) return demoView(fix,state,route);
   if(!road || !validFix(fix) || state?.gps!=='ok' || !routeMatches) return empty('paused');
   const info=road.current(fix,state.routeState);
   const nearby=road.signsNear?.(fix.lat,fix.lon,1000) ?? info?.signs ?? [];
