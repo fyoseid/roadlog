@@ -406,6 +406,7 @@ async function startDrive(demo) {
   // Traffic is optional; initialize again if a later reroute recovers from OSRM.
   ui.ensureTrafficMonitor(drive, () => drive===owner);
   mv.setStops([]); mv.drawRoute(route,!demo); // only the chosen route while driving
+  mv.setRoadSigns([]); signsKey=''; // preview markers are not valid driving data until a reliable fix
   sheet(null); show('results', false);
   document.body.classList.add('driving');
   show('top', false); show('fabs', false); show('banner', true); show('navbar', true); showRouteInfo('', route); show('mute', true); renderMute();
