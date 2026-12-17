@@ -25,10 +25,10 @@ async function getJson(url, signal) {
 
 // RouteSet from the navigation provider (js/nav/provider.js, ChatGPT), with one retry on
 // network trouble. Best route first, then any alternatives the provider offers.
-export async function routes(from, to, {alternatives = true, signal, tries = 2, heading, stops = []} = {}) {
+export async function routes(from, to, {alternatives = true, signal, tries = 2, heading, stops = [], avoid = []} = {}) {
   let err;
   for (let i = 0; i < tries; i++) {
-    try { return await provider.route({origin: from, destination: to, stops, alternatives, heading, signal}); }
+    try { return await provider.route({origin: from, destination: to, stops, alternatives, heading, signal, avoid}); }
     catch (e) {
       err = e;
       if (!['network', 'timeout'].includes(e.code) || signal?.aborted) break;
@@ -41,11 +41,12 @@ export async function routes(from, to, {alternatives = true, signal, tries = 2, 
 // Try every alternative the provider is willing to return, then fall back
 // to an unconstrained heading only if the constrained request finds no road.
 // stops: the stops still to visit (reroute.remainingStops), kept on every reroute.
-export async function rerouteRoutes(from,to,{heading,signal,stops=[]}={}) {
-  try { return await routes(from,to,{alternatives:true,signal,tries:1,heading,stops}); }
+// avoid: the driver's avoid choices (route.avoidRequested), also kept on every reroute.
+export async function rerouteRoutes(from,to,{heading,signal,stops=[],avoid=[]}={}) {
+  try { return await routes(from,to,{alternatives:true,signal,tries:1,heading,stops,avoid}); }
   catch(e) {
     if(e.code!=='no_route'||!Number.isFinite(heading)||signal?.aborted)throw e;
-    return routes(from,to,{alternatives:true,signal,tries:1,stops});
+    return routes(from,to,{alternatives:true,signal,tries:1,stops,avoid});
   }
 }
 
