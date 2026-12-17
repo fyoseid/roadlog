@@ -1,7 +1,8 @@
 // HTML for each panel. Every value from outside (place names) goes through esc().
 import * as f from './format.js';
 import {tripDuration} from './store.js';
-import {stepText} from './routing.js';
+import {stepText, roundTripPlan, reversePlan} from './routing.js';
+import {hav} from './geo.js';
 import {normalizeAvoid} from './places.js';
 export {normalizeAvoid};
 
@@ -65,8 +66,30 @@ export function editStops(stops, action, index, point) {
   }
   return next;
 }
-export function stopEditor(stops, adding=false) {
-  return `<div class="stop-editor"><h3>Stops (${stops.length}/8)</h3>${stops.length?`<ol>${stops.map((p,i)=>`<li><div><b>Stop ${i+1}</b><small>${p[0].toFixed(5)}, ${p[1].toFixed(5)}</small></div><button data-act="stop-up" data-index="${i}" aria-label="Move stop ${i+1} up" ${i===0?'disabled':''}>↑</button><button data-act="stop-down" data-index="${i}" aria-label="Move stop ${i+1} down" ${i===stops.length-1?'disabled':''}>↓</button><button data-act="stop-remove" data-index="${i}" aria-label="Remove stop ${i+1}">×</button></li>`).join('')}</ol>`:''}<button class="ghost" data-act="${adding?'stop-cancel':'stop-add'}" ${!adding&&stops.length>=8?'disabled':''}>${adding?'Cancel map selection':'+ Add stop on map'}</button>${adding?'<p class="fine">Tap the map to add a stop.</p>':''}</div>`;
+export function stopEditor(stops, adding=false, max=8) {
+  return `<div class="stop-editor"><h3>Stops (${stops.length}/${max})</h3>${stops.length?`<ol>${stops.map((p,i)=>`<li><div><b>Stop ${i+1}</b><small>${p[0].toFixed(5)}, ${p[1].toFixed(5)}</small></div><button data-act="stop-up" data-index="${i}" aria-label="Move stop ${i+1} up" ${i===0?'disabled':''}>↑</button><button data-act="stop-down" data-index="${i}" aria-label="Move stop ${i+1} down" ${i===stops.length-1?'disabled':''}>↓</button><button data-act="stop-remove" data-index="${i}" aria-label="Remove stop ${i+1}">×</button></li>`).join('')}</ol>`:''}<button class="ghost" data-act="${adding?'stop-cancel':'stop-add'}" ${!adding&&stops.length>=max?'disabled':''}>${adding?'Cancel map selection':'+ Add stop on map'}</button>${adding?'<p class="fine">Tap the map to add a stop.</p>':''}</div>`;
+}
+// Preview state is separate from the engine route; round trips end at the selected start.
+export function previewPlan(origin, dest, stops, roundTrip=false) {
+  const plan={origin:origin.ll.slice(),destination:[dest.lat,dest.lon],stops:stops.map(p=>p.slice())};
+  return roundTrip ? roundTripPlan(plan) : plan;
+}
+export function reversedPreview(origin,dest,stops) {
+  const plan=reversePlan(previewPlan(origin,dest,stops));
+  return {origin:{ll:plan.origin,name:dest.name,fixed:true},dest:{name:origin.name||'Previous start',lat:plan.destination[0],lon:plan.destination[1]},stops:plan.stops};
+}
+export function routeEnd(origin,dest,roundTrip=false) {
+  return roundTrip ? {name:'Starting point',sub:'Round trip via '+dest.name,lat:origin.ll[0],lon:origin.ll[1]} : {...dest};
+}
+export function atPlannedStart(origin,fix) {
+  return !!fix && !!origin && hav(origin.ll,[fix.lat,fix.lon])<=60;
+}
+export function routePlanMatches(plan,set) {
+  return !!set?.routes?.length && sameStops([plan.origin,plan.destination],[set.origin,set.destination]) &&
+    set.routes.every(r=>sameStops(plan.stops,r.stops??[]) && (!plan.roundTrip || r.roundTrip===true));
+}
+export function routeModeControls({roundTrip=false,fixed=false,originName='',stops=[],addingStop=false,hasGps=false}={}) {
+  return `<fieldset class="route-mode"><legend>Route type</legend><div class="route-mode-actions"><button data-act="round-trip" type="button" aria-pressed="${roundTrip}" ${addingStop||(!roundTrip&&stops.length>=8)?'disabled':''}>Round trip</button><button data-act="reverse-route" type="button" ${addingStop||roundTrip?'disabled':''}>Reverse</button></div>${roundTrip?'<p class="fine">Visit the destination, then return to the start. Up to 7 other stops.</p>':stops.length>=8?'<p class="fine">Remove a stop to enable a round trip.</p>':''}${fixed?`<p class="fine">Planned start: ${f.esc(originName||'Map point')}</p>${hasGps?'<button class="ghost" data-act="use-current-start">Use my location as start</button>':''}`:''}</fieldset>`;
 }
 // Avoid preferences are only requests; the provider must echo what it actually applied.
 const AVOID_LABELS = {motorway:'highways',toll:'tolls',ferry:'ferries'};
@@ -92,9 +115,6 @@ export function toggleAvoid(value,key,persist=true) {
 export function avoidOptions(value) {
   const selected=normalizeAvoid(value);
   return `<fieldset class="avoid-options"><legend>Avoid on this route</legend>${Object.entries(AVOID_LABELS).map(([key,label])=>`<button type="button" data-act="avoid-toggle" data-avoid="${key}" aria-pressed="${selected.includes(key)}">${label[0].toUpperCase()+label.slice(1)}</button>`).join('')}</fieldset>`;
-}
-export function roundTripOption(on) {
-  return `<fieldset class="avoid-options roundtrip-option"><legend>Trip type</legend><button type="button" data-act="roundtrip-toggle" aria-pressed="${!!on}">Round trip (come back here)</button></fieldset>`;
 }
 export function avoidNotice(route) {
   const wanted=normalizeAvoid(route?.avoidRequested), applied=normalizeAvoid(route?.avoid);
@@ -131,11 +151,11 @@ export function personalTripEstimate(prediction) {
 }
 
 // ---- destination preview: current route estimate, then personal history ----
-export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, hist, pattern, demoHere, error, saved, fromM, stops=null, addingStop=false, avoid=null, routeTemplate=null, prediction=null, roundTrip=null}) {
+export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, hist, pattern, demoHere, error, saved, fromM, stops=null, addingStop=false, avoid=null, routeTemplate=null, prediction=null, planOptions=null}) {
   let top;
   if (error) top = `<p class="muted" style="margin-top:12px">${f.esc(error)}</p><div class="btns"><button class="ghost" data-act="retry">Try again</button></div>`;
   else if (!route) top = '<div class="big" style="margin-top:12px"><span class="t num" style="color:#a7b1af">…</span><span class="e">Finding the best route</span></div>';
-  else top = `<h3 style="margin-top:14px">This route now</h3>
+  else top = `<h3 style="margin-top:14px">${planOptions?.roundTrip?'Round trip · return to start':'This route now'}</h3>
     <div class="big"><span class="t num">${f.dur(route.duration)}</span><span class="d num">${f.dist(route.distance)}</span><span class="e">Arrive ${f.time(Date.now() + route.duration * 1000)}</span></div>
     ${route.summary ? `<div class="via">via ${f.esc(route.summary)}</div>` : ''}
     ${routeChoiceCards(routes,sel)}
@@ -163,7 +183,7 @@ export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, 
   const back = dest.fromList ? '<button class="iconbtn" data-act="back" aria-label="Back to results"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' : '';
   return `<button class="grab" type="button" aria-label="Swipe up to expand or down to collapse"></button><div class="head">${back}<div style="flex:1"><h2>${f.esc(dest.name)}</h2>${meta ? `<p class="sub">${f.esc(meta)}</p>` : ''}<p class="sub">${f.esc(placeAddress(dest))}</p>
       ${dest.status ? `<p class="sub"><em class="${dest.status.open ? 'op' : 'cl'}" style="font-style:normal;font-weight:600">${f.esc(dest.status.text)}</em></p>` : ''}</div>
-    <button class="iconbtn" data-act="save" aria-label="${saved ? 'Edit saved location' : 'Save and name this place'}" title="${saved?'Edit saved location':'Save location'}">${starIcon(saved)}</button>${closeBtn}</div>${top}${btns}${route?personalTripEstimate(prediction):''}${stops!==null||avoid!==null?`<section class="planning-options" aria-label="Plan your route">${stops===null?'':stopEditor(stops,addingStop)}${avoid===null?'':avoidOptions(avoid)}${roundTrip===null?'':roundTripOption(roundTrip)}${stops===null||addingStop?'':routeTemplateControl(routeTemplate)}</section>`:''}${mem}`;
+    <button class="iconbtn" data-act="save" aria-label="${saved ? 'Edit saved location' : 'Save and name this place'}" title="${saved?'Edit saved location':'Save location'}">${starIcon(saved)}</button>${closeBtn}</div>${top}${btns}${route?personalTripEstimate(prediction):''}${stops!==null||avoid!==null?`<section class="planning-options" aria-label="Plan your route">${planOptions?routeModeControls({...planOptions,stops:stops??[],addingStop}):''}${stops===null?'':stopEditor(stops,addingStop,planOptions?.roundTrip?7:8)}${avoid===null?'':avoidOptions(avoid)}${stops===null||addingStop?'':routeTemplateControl(routeTemplate)}</section>`:''}${planOptions?.roundTrip?'<p class="fine">Round-trip duration is not compared with one-way trip history.</p>':mem}`;
 }
 
 // Load the optional Claude engine only when a real drive has a traffic-aware
@@ -369,7 +389,7 @@ export function routeTemplateControl(template) {
   return `<button class="ghost" data-act="save-route">${template?'Edit saved route · '+f.esc(template.name):'Save custom route'}</button>`;
 }
 export function savedRouteRows(routes=[]) {
-  return routes.length ? `<div class="note">Saved routes</div>${routes.map(r=>`<button class="res" data-saved-route="${f.esc(r.id)}"><span class="ic theme-violet">${icon('')}</span><span class="tx"><b>${f.esc(r.name)}</b><small>${r.stops.length} stop${r.stops.length===1?'':'s'} · ${f.esc(r.dest.name)}</small></span></button>`).join('')}` : '';
+  return routes.length ? `<div class="note">Saved routes</div>${routes.map(r=>`<button class="res" data-saved-route="${f.esc(r.id)}"><span class="ic theme-violet">${icon('')}</span><span class="tx"><b>${f.esc(r.name)}</b><small>${r.roundTrip?'Round trip · ':''}${r.stops.length} stop${r.stops.length===1?'':'s'} · ${f.esc(r.dest.name)}</small></span></button>`).join('')}` : '';
 }
 export function discoveryCategories(cats=[]) {
   const priority=['fuel','coffee','restaurant','parking'];
