@@ -82,7 +82,7 @@ export function createMapView(el) {
       onFallback: () => { base = 'raster'; showRaster(); },
     });
   }
-  let resultsLayer = null, resultMarkers = [], altLines = [], roadLayer = null;
+  let resultsLayer = null, resultMarkers = [], altLines = [], roadLayer = null, stopsLayer = null;
   let me = null, acc = null, dest = null, routeCase = null, routeLine = null, doneLine = null, heading = 0, navMode = false;
 
   const dotIcon = L.divIcon({className: '', html: '<div class="dot"></div>', iconSize: [20, 20], iconAnchor: [10, 10]});
@@ -113,6 +113,11 @@ export function createMapView(el) {
     clearMe() { if (me) map.removeLayer(me); if (acc) map.removeLayer(acc); me = acc = null; },
     setNavMode(on) { navMode = on; if (acc && on) { map.removeLayer(acc); acc = null; } if (me) me.setIcon(on ? carIcon() : dotIcon); },
     setDest(d) { if (dest) map.removeLayer(dest); dest = d ? L.marker([d.lat, d.lon], {icon: pinIcon, keyboard: false, interactive: false}).addTo(map) : null; },
+    setStops(stops) {
+      if(stopsLayer)map.removeLayer(stopsLayer);
+      stopsLayer=L.layerGroup().addTo(map);
+      stops.forEach((p,i)=>L.marker(p,{interactive:false,keyboard:false,title:'Stop '+(i+1),icon:L.divIcon({className:'',html:`<div class="resm stop-marker">${i+1}</div>`,iconSize:[26,26],iconAnchor:[13,13]})}).addTo(stopsLayer));
+    },
     // several routes: alternatives grey and tappable, the chosen one in teal on top
     drawRoutes(routes, sel, onPick) {
       for (const l of [routeCase, routeLine, doneLine, ...altLines]) if (l) map.removeLayer(l);

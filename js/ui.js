@@ -19,15 +19,29 @@ const demoChip = '<span class="chip">Demo drive</span>';
 const ANG = {'sharp_left': -135, 'left': -90, 'slight_left': -40, 'straight': 0, 'slight_right': 40, 'right': 90, 'sharp_right': 135};
 export function arrowSvg(s) {
   const st = 'stroke="#fff" stroke-width="4.5" fill="none" stroke-linecap="round" stroke-linejoin="round"';
-  if (!s || s.type === 'arrive') return `<circle cx="24" cy="19" r="9" ${st}/><path d="M24 28v14" ${st}/>`;
+  if (!s || s.type === 'arrive' || s.type === 'waypoint') return `<circle cx="24" cy="19" r="9" ${st}/><path d="M24 28v14" ${st}/>`;
   if (s.modifier === 'uturn') return `<path d="M30 42V18a8 8 0 0 0-16 0v10" ${st}/><path d="M8 23l6 6 6-6" ${st}/>`;
   if (s.type === 'roundabout' || s.type === 'exit_roundabout') return `<circle cx="24" cy="22" r="8" ${st}/><path d="M24 44V30M30 16l7-7M31 9h6v6" ${st}/>`;
   const a = s.type === 'depart' ? 0 : (ANG[s.modifier] ?? 0);
   return `<g transform="rotate(${a} 24 26)"><path d="M24 43V10M13 21 24 10l11 11" ${st}/></g>`;
 }
 
+// Planned stops are coordinates chosen on the map, not inferred addresses.
+export function editStops(stops, action, index, point) {
+  const next=stops.map(p=>p.slice());
+  if(action==='add' && next.length<8 && Array.isArray(point) && point.length===2 && Number.isFinite(point[0]) && Number.isFinite(point[1]) && Math.abs(point[0])<=90 && Math.abs(point[1])<=180) next.push(point.slice());
+  if(Number.isInteger(index)&&index>=0&&index<next.length){
+    if(action==='remove') next.splice(index,1);
+    const other=index+(action==='up'?-1:action==='down'?1:0);
+    if(other!==index&&other>=0&&other<next.length) [next[index],next[other]]=[next[other],next[index]];
+  }
+  return next;
+}
+export function stopEditor(stops, adding=false) {
+  return `<div class="stop-editor"><h3>Stops (${stops.length}/8)</h3>${stops.length?`<ol>${stops.map((p,i)=>`<li><div><b>Stop ${i+1}</b><small>${p[0].toFixed(5)}, ${p[1].toFixed(5)}</small></div><button data-act="stop-up" data-index="${i}" aria-label="Move stop ${i+1} up" ${i===0?'disabled':''}>↑</button><button data-act="stop-down" data-index="${i}" aria-label="Move stop ${i+1} down" ${i===stops.length-1?'disabled':''}>↓</button><button data-act="stop-remove" data-index="${i}" aria-label="Remove stop ${i+1}">×</button></li>`).join('')}</ol>`:''}<button class="ghost" data-act="${adding?'stop-cancel':'stop-add'}" ${!adding&&stops.length>=8?'disabled':''}>${adding?'Cancel map selection':'+ Add stop on map'}</button>${adding?'<p class="fine">Tap the map to add a stop.</p>':''}</div>`;
+}
 // ---- destination preview: current route estimate, then personal history ----
-export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, hist, pattern, demoHere, error, saved, fromM}) {
+export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, hist, pattern, demoHere, error, saved, fromM, stops=null, addingStop=false}) {
   let top;
   if (error) top = `<p class="muted" style="margin-top:12px">${f.esc(error)}</p><div class="btns"><button class="ghost" data-act="retry">Try again</button></div>`;
   else if (!route) top = '<div class="big" style="margin-top:12px"><span class="t num" style="color:#a7b1af">…</span><span class="e">Finding the best route</span></div>';
@@ -59,7 +73,7 @@ export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, 
   const back = dest.fromList ? '<button class="iconbtn" data-act="back" aria-label="Back to results"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' : '';
   return `<button class="grab" type="button" aria-label="Swipe up to expand or down to collapse"></button><div class="head">${back}<div style="flex:1"><h2>${f.esc(dest.name)}</h2>${meta ? `<p class="sub">${f.esc(meta)}</p>` : ''}<p class="sub">${f.esc(placeAddress(dest))}</p>
       ${dest.status ? `<p class="sub"><em class="${dest.status.open ? 'op' : 'cl'}" style="font-style:normal;font-weight:600">${f.esc(dest.status.text)}</em></p>` : ''}</div>
-    <button class="iconbtn" data-act="save" aria-label="${saved ? 'Edit saved location' : 'Save and name this place'}" title="${saved?'Edit saved location':'Save location'}">${starIcon(saved)}</button>${closeBtn}</div>${top}${btns}${mem}`;
+    <button class="iconbtn" data-act="save" aria-label="${saved ? 'Edit saved location' : 'Save and name this place'}" title="${saved?'Edit saved location':'Save location'}">${starIcon(saved)}</button>${closeBtn}</div>${stops===null?'':stopEditor(stops,addingStop)}${top}${btns}${mem}`;
 }
 
 // ---- driving display ----

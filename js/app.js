@@ -37,6 +37,8 @@ const hudEl = {banner: $('banner'), arrow: $('arrow'), bdist: $('bdist'), binstr
 let me = null;
 const freshMe = () => me && Number.isFinite(me.t) && Date.now()-me.t>=-1000 && Date.now()-me.t< NAV.gpsLostS*1000 && me.acc>=0 && me.acc<=NAV.weakAccuracyM ? me : null;          // latest real GPS position
 let dest = null, route = null, routeOrigin = null, routeSet = null, routeSel = 0, routeReq = null;
+let plannedStops = [], addingStop = false;
+const supportsStops = typeof rerouteEngine.remainingStops === 'function';
 let drive = null;       // the trip in progress
 let addressReq = null, routeError = null;
 let follow = true, gpsDenied = false, firstFix = true, wakeLock = null, mini = null, histKind = 'real';
@@ -280,8 +282,13 @@ mv.map.on('moveend', () => {
 });
 $('areabtn').addEventListener('click', () => { const c = mv.map.getCenter(); show('areabtn', false); runSearch(S.q, 'list', 0, {ll: [c.lat, c.lng], source: 'area'}); sheet('list'); });
 // location off: long-press (or right-click) the map to say where you are
+mv.map.on('click', e=> {
+  if(!addingStop||drive||!dest||sheetOpen!=='preview')return;
+  plannedStops=ui.editStops(plannedStops,'add',null,[e.latlng.lat,e.latlng.lng]);
+  chooseDest(dest,true);
+});
 mv.map.on('contextmenu', e => {
-  if (drive) return;
+  if (drive || addingStop) return;
   if(freshMe()) {
     cancelSearch(); show('results',false); q.blur();
     chooseDest({name:'Dropped pin',sub:'',lat:e.latlng.lat,lon:e.latlng.lng,hasStreet:false});
@@ -304,12 +311,13 @@ function renderPreview(extra = {}) {
   const demoHere = store.byKind('demo').filter(t => near(t, dest.lat, dest.lon)).length;
   const from = freshMe() ? hav([me.lat, me.lon], [dest.lat, dest.lon]) : null;
   $('preview').innerHTML = ui.preview({dest, route, routes: routeSet?.routes || [], sel: routeSel, startReal: sp.real || !!freshMe(), hist, pattern: timePattern(hist), demoHere, saved: places.isSaved(dest), fromM: from,
-    gpsNote: sp.real ? '' : sp.manual ? 'This route starts from the point you picked. Turn on location to navigate for real.' : (gpsDenied ? 'Location is off, so this route starts from the middle of the map. Long-press the map to pick your start, or turn on location to navigate.' : 'Waiting for your location, so this route starts from the middle of the map.'), error: routeError, ...extra});
+    gpsNote: sp.real ? '' : sp.manual ? 'This route starts from the point you picked. Turn on location to navigate for real.' : (gpsDenied ? 'Location is off, so this route starts from the middle of the map. Long-press the map to pick your start, or turn on location to navigate.' : 'Waiting for your location, so this route starts from the middle of the map.'), error: routeError, stops:supportsStops?plannedStops:null, addingStop, ...extra});
   placeFabs();
 }
-async function chooseDest(d) {
+async function chooseDest(d, keepStops=false) {
   if(drive)return;
   cancelSearch(); addressReq?.abort();
+  if(!keepStops)plannedStops=[]; addingStop=false; mv.setStops(plannedStops);
   show('results',false); q.blur(); dest = d; routeError = null;
   if(!d.sub || d.hasStreet!==true) {
     const a=addressReq=new AbortController();
@@ -325,11 +333,13 @@ async function chooseDest(d) {
   renderPreview(); sheet('preview');
   routeReq?.abort(); const ctl = routeReq = new AbortController();
   try {
-    const set = await routing.routes(routeOrigin.ll, [d.lat, d.lon], {alternatives: true, signal: ctl.signal});
-    if (dest !== d || ctl.signal.aborted) return;
+    const requestedStops = plannedStops.map(p=>p.slice());
+    const set = await routing.routes(routeOrigin.ll, [d.lat, d.lon], {alternatives: true, signal: ctl.signal, stops:requestedStops});
+    if (dest !== d || ctl.signal.aborted || routeReq!==ctl) return;
+    if (!set.routes?.length || set.routes.some(r=>!ui.sameStops(requestedStops,r.stops??[]))) {routeError='Routing service did not preserve your stops. Try again.';renderPreview();return;}
     routeSet = set; selectRoute(0, true);
   } catch (e) {
-    if (dest !== d || e.code === 'aborted') return;
+    if (dest !== d || ctl.signal.aborted || routeReq!==ctl || e.code === 'aborted') return;
     routeError = e.code === 'no_route' ? 'No driving route found to this place.' : e.code === 'bad_response' ? 'The route service sent an answer Roadlog couldn\'t read.' : 'The route service isn\'t reachable right now.'; renderPreview();
   }
 }
@@ -339,13 +349,17 @@ function selectRoute(i, fit) {
   renderPreview();
   if (fit) mv.fit($('preview').offsetHeight);
 }
-function clearRoute() { routeError = null; addressReq?.abort(); routeReq?.abort(); route = null; routeSet = null; dest = null; routeOrigin = null; mv.drawRoute(null); mv.setDest(null); sheet(null); }
+function clearRoute() { plannedStops=[];addingStop=false;mv.setStops([]); routeError = null; addressReq?.abort(); routeReq?.abort(); route = null; routeSet = null; dest = null; routeOrigin = null; mv.drawRoute(null); mv.setDest(null); sheet(null); }
 $('preview').addEventListener('click', e => {
-  const a = e.target.closest('[data-act]')?.dataset.act;
+  const button=e.target.closest('[data-act]');
+  const a = button?.dataset.act;
+  if(a==='stop-add'&&supportsStops&&plannedStops.length<8){addingStop=true;dismissSearch();renderPreview();$('preview').classList.remove('expanded');toast('Tap the map to add a stop');return;}
+  if(a==='stop-cancel'){addingStop=false;renderPreview();return;}
+  if(a?.startsWith('stop-')&&supportsStops&&dest){plannedStops=ui.editStops(plannedStops,a.slice(5),Number(button.dataset.index));chooseDest(dest,true);return;}
   if (a === 'close') { clearRoute(); mv.clearResults(); q.value = ''; show('clear', false); }
   if (a === 'back') { const keep = S; clearRoute(); S = keep; listRender(); showMarkers(false); mv.highlight(S.sel); }
   if (a === 'save') openSave(dest);
-  if (a === 'retry' && dest) chooseDest(dest);
+  if (a === 'retry' && dest) chooseDest(dest,true);
   const alt = e.target.closest('[data-route]'); if (alt && routeSet) selectRoute(+alt.dataset.route, false);
   if (a === 'start') { mv.clearResults(); startDrive(false); }
   if (a === 'demo') { mv.clearResults(); startDrive(true); }
@@ -355,11 +369,11 @@ $('preview').addEventListener('click', e => {
 const ARRIVE_CONFIRM_M = 75; // raw fix within this of the route end (GPS error + entrance roads)
 // Navigator: js/nav/progress.js (ChatGPT) turns each fix into the NavState in docs/NAV-CONTRACT.md.
 async function startDrive(demo) {
-  if (drive || !route || !dest) return;
+  if (drive || !route || !dest || addingStop) return;
   const current=freshMe();
   if(!demo && current && (!routeOrigin.real || hav(routeOrigin.ll,[current.lat,current.lon])>60)) {
     toast('Refreshing route from your current location. Tap Start when ready.');
-    chooseDest(dest);return;
+    chooseDest(dest,true);return;
   } // guard: a second tap must not start a second trip
   const kind = demo ? 'demo' : 'real';
   const hist = destinationStats(store.byKind(kind), dest.lat, dest.lon);
@@ -372,7 +386,7 @@ async function startDrive(demo) {
   const owner=drive;
   drive.road=roadInfo.createRoadInfo({onUpdate:()=>{if(drive===owner)updateRoad();}});
   drive.latestFix=null; drive.latestState=null;
-  mv.drawRoute(route); // only the chosen route while driving
+  mv.setStops([]); mv.drawRoute(route); // only the chosen route while driving
   sheet(null); show('results', false);
   document.body.classList.add('driving');
   show('top', false); show('fabs', false); show('banner', true); show('navbar', true); show('mute', true); renderMute();
@@ -535,7 +549,7 @@ $('endbtn').addEventListener('click', () => {
   if (!drive) return;
   endUi(); drive = null; placeFabs(); updateCompass(null); voice.stop();
   toast('Trip ended early, so it wasn\'t saved. Trips save when you arrive.', 4000);
-  if (route && dest) { routeSet={routes:[route]}; routeSel=0; mv.drawRoute(route); renderPreview(); sheet('preview'); mv.fit($('preview').offsetHeight); }
+  if (route && dest) { chooseDest(dest,true); }
 });
 mv.map.on('dragstart', () => { if (drive) { follow = false; show('recenter', true); } });
 $('recenter').addEventListener('click', () => { follow = true; show('recenter', false); const l = drive?.session.tracker.last; if (l) mv.map.setView([l.lat, l.lon], 17); });

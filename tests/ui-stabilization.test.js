@@ -85,3 +85,20 @@ test('marker integration delegates to Claude route and road selector when presen
  assert.deepEqual(driveMarkerPoint({...state,routeState:'off_route'},fix,road,select),snap.point);
  assert.deepEqual(driveMarkerPoint({...state,routeState:'off_route'},fix,road,select,true),[39,-94]);
 });
+
+import {editStops,sameStops,stopEditor,arrowSvg} from '../js/ui.js';
+test('ordered map stops can be added, moved and removed without mutating input',()=>{
+ const a=[[39,-94],[40,-95]], b=editStops(a,'add',0,[41,-96]);
+ assert.deepEqual(b,[[39,-94],[40,-95],[41,-96]]);
+ assert.deepEqual(editStops(b,'up',2),[[39,-94],[41,-96],[40,-95]]);
+ assert.deepEqual(editStops(b,'down',0),[[40,-95],[39,-94],[41,-96]]);
+ assert.deepEqual(editStops(b,'remove',1),[[39,-94],[41,-96]]);
+ assert.deepEqual(a,[[39,-94],[40,-95]]);
+ assert.equal(editStops(Array(8).fill(a[0]),'add',0,[41,-96]).length,8);
+ assert.deepEqual(editStops(a,'add',0,[95,-96]),a);
+ assert.equal(sameStops(a,[[39,-94],[40,-95]]),true);
+ assert.equal(sameStops(a,[a[1],a[0]]),false);
+ assert.match(stopEditor(a),/Move stop 1 up/);
+ assert.match(stopEditor(a,true),/Cancel map selection/);
+ assert.equal(arrowSvg({type:'waypoint'}),arrowSvg({type:'arrive'}));
+});
