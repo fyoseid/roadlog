@@ -1,0 +1,22 @@
+name: iPhone app
+on:
+  push:
+    paths: ['ios/**', 'js/**', 'scripts/build-engine.mjs', 'package*.json', '.github/workflows/ios.yml']
+  pull_request:
+    paths: ['ios/**', 'js/**', 'scripts/build-engine.mjs', 'package*.json', '.github/workflows/ios.yml']
+permissions:
+  contents: read
+jobs:
+  engine-on-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - name: Engine bundle is current
+        run: node scripts/build-engine.mjs && git diff --exit-code ios/RoadlogKit/Sources/RoadlogKit/Resources/roadlog-engine.js
+      - name: Swift engine bridge tests (JavaScriptCore)
+        working-directory: ios/RoadlogKit
+        run: swift test
