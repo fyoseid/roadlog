@@ -351,3 +351,6 @@ body.driving #reportfab{left:auto;right:12px;bottom:calc(var(--nav-h) + 128px)}
 .report-actions{display:flex;gap:8px;margin-bottom:8px}.report-actions button{flex:1;min-height:48px;border-radius:12px;border:1px solid var(--line);font-weight:600;background:var(--soft);color:var(--ink)}
 #reportDialog>button,#reportCard>button{width:100%;min-height:44px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--ink)}
 .report-pin{display:grid;place-items:center;background:#fff;border:2px solid #f59e0b;border-radius:50%;box-shadow:0 2px 6px #0003}.report-pin span{font-size:18px;line-height:1}
+.roundtrip-option button{flex:1 1 100%}
+
+.traffic-stale{color:var(--mute);border-left:3px solid #8a97a7;padding-left:8px}#trafficOffer strong{min-width:0;overflow-wrap:break-word}@media(max-width:360px){#trafficOffer{flex-wrap:wrap}#trafficOffer div{margin-left:auto}}

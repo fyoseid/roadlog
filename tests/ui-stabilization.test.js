@@ -461,3 +461,70 @@ test('mocked out-and-back provider route navigates from start through turnaround
    assert.deepEqual([routeEnd(start,dest,true).lat,routeEnd(start,dest,true).lon],start.ll);
  }finally{sim?.stop();globalThis.fetch=oldFetch;SERVICES.mapbox.token=oldToken;}
 });
+import {TRAFFIC_MAX_AGE_MS,trafficFresh,trafficDataAge,trafficAheadText,drivingTrafficView,trafficOfferText,trafficResponseMatches} from '../js/ui.js';
+test('traffic freshness is anchored to provider receipt or matching refresh and never invented',()=>{
+ const now=1000000,route={liveTraffic:{at:now-15000,alongM:100,traffic:[]}};
+ assert.equal(trafficDataAge(route,60,now-200000,now),15000);
+ assert.equal(trafficDataAge(route,20,now-200000,now),200000);
+ assert.equal(trafficDataAge(route,20,null,now),null);
+ assert.equal(trafficDataAge(route,20,now+1,now),null);
+ assert.equal(trafficFresh(null),false);
+ assert.equal(trafficFresh(TRAFFIC_MAX_AGE_MS-1),true);
+ assert.equal(trafficFresh(TRAFFIC_MAX_AGE_MS),false);
+});
+test('expired traffic cannot claim a current delay or keep current map colors',()=>{
+ const route={trafficAware:true,durationS:600,durationTypicalS:480,trafficDelayS:120,traffic:[{level:'heavy',fromM:0,toM:100}]};
+ const state={gps:'ok',routeState:'on_route',alongM:0},data={available:true,delayS:120,segments:[{level:'heavy',fromM:0,toM:100}]};
+ const fresh=drivingTrafficView({route,state,data,ageMs:120000,ready:true});
+ assert.equal(fresh.colors,true);assert.match(fresh.label,/\+2 min.*Heavy traffic ahead now/);
+ const stale=drivingTrafficView({route,state,data,ageMs:TRAFFIC_MAX_AGE_MS,ready:true});
+ assert.deepEqual(stale,{label:'Traffic data 6 min old · ETA is an older estimate',legend:'',colors:false});
+ assert.doesNotMatch(trafficPreview(route,TRAFFIC_MAX_AGE_MS),/Live traffic \(Mapbox\)|traffic-legend/);
+ assert.match(trafficPreview(route,null),/age unknown/);
+ assert.match(drivingTrafficView({route:{trafficAware:false},ready:true}).label,/without live traffic/);
+ const paused=drivingTrafficView({route,state:{gps:'weak'},ageMs:100,ready:false});
+ assert.match(paused.label,/position paused/);assert.doesNotMatch(paused.label,/traffic estimate/);
+ assert.equal(drivingTrafficView({route,state,data,demo:true,ageMs:0,ready:true}).colors,false);
+});
+test('congestion ahead only describes actual known heavy or severe runs',()=>{
+ assert.equal(trafficAheadText([{level:'unknown',fromM:0,toM:100}]),'');
+ assert.equal(trafficAheadText([{level:'heavy',fromM:0,toM:100}]),'Heavy traffic ahead now');
+ assert.match(trafficAheadText([{level:'severe',fromM:500,toM:800},{level:'heavy',fromM:200,toM:300}]),/^Heavy traffic in /);
+ assert.equal(trafficAheadText([{level:'severe',fromM:-10,toM:50},{level:'heavy',fromM:100,toM:80}]),'');
+});
+test('alternatives must preserve endpoints and stops, and cannot use stale estimated savings',()=>{
+ const origin=[39,-94],destination=[39.04,-94],stops=[[39.02,-94]];
+ const route={trafficAware:true,stops,durationS:480};
+ const set={trafficAware:true,origin,destination,routes:[route]};
+ assert.equal(trafficResponseMatches(set,origin,destination,stops),true);
+ assert.equal(trafficResponseMatches({...set,destination:origin},origin,destination,stops),false);
+ assert.equal(trafficResponseMatches({...set,routes:[{...route,stops:[]}]},origin,destination,stops),false);
+ assert.equal(trafficResponseMatches({...set,trafficAware:false},origin,destination,stops),false);
+ assert.equal(trafficResponseMatches({...set,origin:undefined},origin,destination,stops),false);
+ const offer={savingS:180,currentS:660,route,comparedWith:'estimate'};
+ assert.match(trafficOfferText(offer,20),/3 min vs previous estimate.*11 min → 8 min/);
+ assert.equal(trafficOfferText(offer,TRAFFIC_MAX_AGE_MS),'');
+ assert.match(trafficOfferText({...offer,comparedWith:'fresh'},TRAFFIC_MAX_AGE_MS),/3 min · 11 min → 8 min/);
+ assert.equal(trafficOfferText({...offer,savingS:10}),'');
+});
+test('map removes stale congestion without removing navigation geometry and restores it when fresh',async()=>{
+ const {createMapView}=await import('../js/mapview.js');
+ const oldL=globalThis.L,oldWindow=globalThis.window;
+ const active=new Set();
+ const map={setView(){return this;},hasLayer:x=>active.has(x),removeLayer:x=>active.delete(x)};
+ const layer=(points,opts)=>({points,opts:{...opts},addTo(m){active.add(this);return this;},setStyle(s){Object.assign(this.opts,s);return this;},setLatLngs(p){this.points=p;return this;}});
+ globalThis.window={};globalThis.L={map:()=>map,tileLayer:()=>layer([],{}),divIcon:()=>({}),polyline:layer};
+ try{
+   const mv=createMapView({classList:{add(){}}});
+   const route={trafficAware:true,coords:[[39,-94],[39.001,-94]],cum:[0,100],traffic:[{level:'heavy',fromM:0,toM:100}]};
+   mv.drawRoute(route);
+   const hasColor=color=>[...active].some(x=>x.opts.color===color);
+   assert.equal(hasColor('#d94e34'),true);
+   mv.setTrafficPresentation(route,false,10);
+   assert.equal(hasColor('#d94e34'),false);assert.equal(hasColor('#3677f5'),true);
+   mv.setProgress(route,0,[39.0001,-94],10);
+   assert.equal(hasColor('#d94e34'),false);
+   mv.setTrafficPresentation(route,true,10);
+   assert.equal(hasColor('#d94e34'),true);assert.equal(hasColor('#8a97a7'),true);
+ }finally{globalThis.L=oldL;globalThis.window=oldWindow;}
+});
