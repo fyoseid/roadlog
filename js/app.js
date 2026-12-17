@@ -556,7 +556,7 @@ function updateRoad() {
   const info=roadSignView({road:drive.road,tracker:drive.signTracker,fix:drive.latestFix,state:drive.latestState,
     demo:drive.demo,routeMatches:drive.latestStateRoute===drive.route});
   $('limitval').textContent=info.limit??'–';
-  const key=info.mapSigns.map(s=>[s.type,s.id,s.lat,s.lon].join(':')).sort().join(',');
+  const key=info.mapSigns.map(s=>[s.type,s.id,s.lat,s.lon,s.gates].join(':')).sort().join(',');
   if(key!==signsKey){mv.setRoadSigns(info.mapSigns);signsKey=key;}
   show('road-sign-legend',info.mapSigns.length>0);
   const html=roadSignPanel(info);

@@ -107,7 +107,7 @@ export function createMapView(el) {
       for (const sign of signs) {
         const visual=signVisual(sign.type);
         if(!visual || !Number.isFinite(sign.lat)||!Number.isFinite(sign.lon)) continue;
-        L.marker([sign.lat,sign.lon],{interactive:false,keyboard:false,title:'Mapped '+visual.label.toLowerCase()+' (not live)',icon:L.divIcon({className:'road-symbol',html:visual.html,iconSize:[28,28],iconAnchor:[14,14]})}).addTo(roadLayer);
+        L.marker([sign.lat,sign.lon],{interactive:false,keyboard:false,title:'Mapped '+visual.label.toLowerCase()+(sign.type==='level_crossing'&&sign.gates===true?' · mapped gates':'')+' (not live)',icon:L.divIcon({className:'road-symbol',html:visual.html,iconSize:[28,28],iconAnchor:[14,14]})}).addTo(roadLayer);
       }
     },
     clearMe() { if (me) map.removeLayer(me); if (acc) map.removeLayer(acc); me = acc = null; },
