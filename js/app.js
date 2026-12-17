@@ -22,6 +22,7 @@ import * as ui from './ui.js';
 import * as f from './format.js';
 import * as search from './search.js';
 import * as places from './places.js';
+import {createReports, reportsAhead, REPORT_TYPES, ageText} from './reports.js';
 
 const $ = id => document.getElementById(id);
 const show = (id, on) => {
@@ -48,6 +49,61 @@ const supportsStops = typeof rerouteEngine.remainingStops === 'function';
 const supportsAvoid = Array.isArray(provider.AVOID_TYPES);
 let plannedAvoid = supportsAvoid ? ui.readAvoid() : [];
 let drive = null;       // the trip in progress
+/* ---------- hazard and police reports (Phase 3D, on this phone only) ---------- */
+const reports = createReports();
+function drawReports() {
+  mv.setReports(reports.active().map(r => ({...r, icon: REPORT_TYPES[r.type].icon, title: REPORT_TYPES[r.type].label + ' · reported ' + ageText(r) + ' · unverified'})), openReportCard);
+}
+function reportPosition() {
+  if (freshMe()) return {lat: me.lat, lon: me.lon, heading: me.heading ?? null, where: 'at your location'};
+  const c = mv.map.getCenter(); return {lat: c.lat, lon: c.lng, heading: null, where: 'at the center of the map (no GPS)'};
+}
+function openReportDialog() {
+  const d = $('reportDialog'), pos = reportPosition();
+  d.querySelector('.report-grid').innerHTML = Object.entries(REPORT_TYPES).map(([k, t]) => `<button type="button" data-report="${k}"><span aria-hidden="true">${t.icon}</span>${t.label}</button>`).join('');
+  d.querySelector('.report-where').textContent = 'Will be placed ' + pos.where + '.';
+  d.showModal();
+}
+let cardId = null;
+function openReportCard(id) {
+  const r = reports.get(id); if (!r) { drawReports(); return; }
+  cardId = id; const c = $('reportCard');
+  c.querySelector('h2').textContent = REPORT_TYPES[r.type].icon + ' ' + REPORT_TYPES[r.type].label;
+  c.querySelector('.report-meta').textContent = 'Reported ' + ageText(r) + (r.confirms ? ' · confirmed ' + r.confirms + '×' : '') + ' · unverified' + (r.mine ? ' · your report' : '');
+  c.showModal();
+}
+$('reportfab').addEventListener('click', openReportDialog);
+$('reportDialog').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.reportClose !== undefined) { $('reportDialog').close(); return; }
+  const type = b.dataset.report; if (!type) return;
+  const pos = reportPosition(), res = reports.add({type, ...pos});
+  $('reportDialog').close();
+  if (!res.ok) { toast(res.code === 'too_soon' ? 'Please wait a few seconds between reports.' : 'Couldn\'t place the report: no location.'); return; }
+  toast(res.merged ? REPORT_TYPES[type].label + ' already reported here. Thanks for confirming.' : REPORT_TYPES[type].label + ' reported. Saved on this phone.');
+  drawReports();
+});
+$('reportCard').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.vote === 'still') { reports.stillThere(cardId); toast('Thanks, report kept.'); }
+  if (b.dataset.vote === 'gone') { const r = reports.notThere(cardId); toast(r?.removed ? 'Report removed.' : 'Thanks, noted.'); }
+  $('reportCard').close(); drawReports();
+});
+setInterval(drawReports, 60000);
+setTimeout(drawReports, 0);
+// While driving: one heads-up per report on the route ahead (visual + short voice line).
+function checkReportsAhead(d, st) {
+  if (!d || !Number.isFinite(st?.alongM) || st.gps !== 'ok') return;
+  d.reportAlerted ??= new Set();
+  for (const {report, aheadM} of reportsAhead(d.route, st.alongM, reports.active(), {maxM: 800})) {
+    if (d.reportAlerted.has(report.id)) continue;
+    d.reportAlerted.add(report.id);
+    const t = REPORT_TYPES[report.type];
+    toast(t.icon + ' ' + t.label + ' reported ahead · ' + routing.spokenDist(aheadM) + ' · unverified', 6000);
+    voice.say(t.label + ' reported ahead');
+    break; // one at a time
+  }
+}
 let addressReq = null, routeError = null;
 let follow = true, gpsDenied = false, firstFix = true, wakeLock = null, mini = null, histKind = 'real';
 
@@ -529,6 +585,7 @@ function onDriveFix(fix) {
   // adaptive cue distances: the fix's own speed (no smoothing lag), else the trip's filtered speed
   const speedMps = st.gps !== 'ok' ? undefined : Number.isFinite(fix.speed) && fix.speed >= 0 && fix.speed<=67 ? fix.speed : Number.isFinite(live.currentMs) ? live.currentMs : undefined;
   const {model} = drive.guide.update(st, {speedMps, destName: drive.destination.name});
+  checkReportsAhead(drive, st);
   drive.model = model;
   if (!drive.demo) { drive.gapEst ??= createGapEstimator(); if (reliable) drive.gapEst.note(st, speedMps, now); }
   ui.hud(hudEl, {model, live, demo: drive.demo, simX: drive.sim?.x || 1, hist: drive.hist, destName: drive.destination.name});
