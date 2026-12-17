@@ -3,16 +3,43 @@
 
 // What traffic looks like from the car's position: the delay still ahead and the congestion runs
 // in the next aheadM metres. delayS is the route's traffic delay scaled to the part not yet driven.
+// If a later check refreshed the traffic (see refreshTraffic), the fresh data is used instead.
 export function trafficAhead(route, navState, {aheadM = 3000} = {}) {
   if (!route?.trafficAware) return {available: false, delayS: null, segments: []};
   const along = Number.isFinite(navState?.alongM) ? navState.alongM : 0;
   const total = route.cumM?.[route.cumM.length - 1] || 0;
-  const left = total > 0 ? Math.max(0, 1 - along / total) : 0;
-  const delayS = Number.isFinite(route.trafficDelayS) ? Math.round(route.trafficDelayS * left) : null;
-  const segments = (route.traffic || [])
+  const live = route.liveTraffic;
+  let delayS = null, runs = route.traffic || [];
+  if (live && along >= live.alongM - 50) {
+    const span = Math.max(1, total - live.alongM);
+    delayS = Number.isFinite(live.delayS) ? Math.round(live.delayS * Math.max(0, Math.min(1, (total - along) / span))) : null;
+    runs = live.traffic;
+  } else {
+    const left = total > 0 ? Math.max(0, 1 - along / total) : 0;
+    delayS = Number.isFinite(route.trafficDelayS) ? Math.round(route.trafficDelayS * left) : null;
+  }
+  const segments = runs
     .filter(s => s.toM > along && s.fromM < along + aheadM)
     .map(s => ({fromM: Math.max(0, s.fromM - along), toM: Math.min(aheadM, s.toM - along), level: s.level}));
   return {available: true, delayS, segments};
+}
+
+// After a periodic check: if the fresh answer still follows the current way (>= 85 % shared), store its
+// traffic on the current route as route.liveTraffic so the delay label and colours stay current even when
+// no faster route is offered. Fresh runs start at the car, so they are shifted by navState.alongM.
+// Returns true when refreshed. Never changes geometry, steps or the route the driver is following.
+export function refreshTraffic(route, navState, set, nowMs = Date.now()) {
+  if (!route?.trafficAware || !set?.trafficAware || !Array.isArray(set.routes)) return false;
+  const along = Number.isFinite(navState?.alongM) ? navState.alongM : 0;
+  const same = set.routes.find(r => r?.trafficAware && overlap(route, along, r) >= 0.85);
+  if (!same) return false;
+  route.liveTraffic = {
+    at: nowMs, alongM: along,
+    delayS: Number.isFinite(same.trafficDelayS) ? same.trafficDelayS : null,
+    remainingS: same.durationS,
+    traffic: (same.traffic || []).map(t => ({fromM: t.fromM + along, toM: t.toM + along, level: t.level})),
+  };
+  return true;
 }
 
 // Share of route a's remaining geometry that route b also uses (within 25 m), sampled every 100 m.

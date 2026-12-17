@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {route as providerRoute, trafficConfigured} from '../js/nav/provider.js';
-import {trafficAhead, createTrafficMonitor} from '../js/nav/traffic.js';
+import {trafficAhead, createTrafficMonitor, refreshTraffic} from '../js/nav/traffic.js';
 import {SERVICES} from '../js/config.js';
 // These tests check the no-traffic (OSRM) path; traffic tests set a token themselves.
 SERVICES.mapbox.token = '';
@@ -98,4 +98,23 @@ test('checks are spaced out and paused after the driver declines', () => {
   assert.equal(tm.due(780000, {...st, routeState: 'off_route'}, cur), false);
   assert.equal(tm.due(780000, {...st, remainingM: 1500}, cur), false);
   assert.equal(tm.due(780000, st, {...cur, trafficAware: false}), false);
+});
+test('a check that finds the same way refreshes delay and colours ahead; a different way does not', () => {
+  const route = {...line(cur.geometry, 600), trafficDelayS: 60, traffic: [{fromM: 0, toM: 3336, level: 'low'}]};
+  const fresh = {...line(sameWay.geometry, 700), trafficDelayS: 240, traffic: [{fromM: 0, toM: 1000, level: 'heavy'}, {fromM: 1000, toM: 2780, level: 'low'}]};
+  assert.equal(refreshTraffic(route, st, {trafficAware: true, routes: [detour]}, 1000), false);
+  assert.equal(route.liveTraffic, undefined);
+  assert.equal(refreshTraffic(route, st, {trafficAware: false, routes: [fresh]}, 1000), false);   // no real traffic data
+  assert.equal(refreshTraffic(route, st, {trafficAware: true, routes: [fresh]}, 1000), true);
+  assert.equal(route.liveTraffic.at, 1000); assert.equal(route.liveTraffic.remainingS, 700);
+  const now = trafficAhead(route, st);
+  assert.equal(now.delayS, 240);                                            // fresh delay, not the old 60 s
+  assert.deepEqual(now.segments[0], {fromM: 0, toM: 1000, level: 'heavy'}); // fresh runs, placed from the car
+  const later = trafficAhead(route, {...st, alongM: 550 + 1393});           // half of what was left
+  assert.equal(later.delayS, 120);
+  assert.equal(later.segments[0].level, 'low');
+  assert.equal(route.geometry, cur.geometry);                               // the route itself is untouched
+});
+test('Mapbox gets a shorter timeout than the free router, so a slow outage falls back sooner', () => {
+  assert.ok(SERVICES.mapbox.timeoutMs > 0 && SERVICES.mapbox.timeoutMs < SERVICES.timeoutMs);
 });

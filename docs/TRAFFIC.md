@@ -41,3 +41,19 @@ The owner approved Mapbox on Dec 17 (free tier 100,000 Directions requests/month
 - **Route preview:** show `trafficDelayS` and `durationTypicalS`.
 
 Request budget: one drive is about 1 route request plus 1 every 3 minutes while on route.
+
+## Keeping traffic fresh (added)
+
+Each periodic check (every 3 min) already asks Mapbox for routes from the car. Before deciding on an offer, the UI should call
+`refreshTraffic(d.route, d.latestState, set)` from `js/nav/traffic.js` and then `updateTraffic(d)`. If the fresh answer still
+follows the current way (85 % or more shared), it stores the new delay and congestion as `route.liveTraffic`; `trafficAhead()`
+then uses it automatically. The route the driver follows (geometry, steps) never changes, and no extra requests are made.
+
+## Mapbox timeout
+
+`SERVICES.mapbox.timeoutMs` (6 s) is shorter than the free router's 10 s, so if Mapbox is slow or down the app falls back to OSRM sooner.
+
+## Alternatives with stops
+
+With stops, `alternatives` stays off. Whole-trip alternatives would also have to keep every stop; a later option is to look for
+alternatives only on the current leg (car to next stop) and join the rest unchanged.

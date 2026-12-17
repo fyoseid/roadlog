@@ -116,7 +116,7 @@ async function routeFrom(kind, {origin, destination, stops = [], alternatives = 
     : `${SERVICES.router}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${altParam}${headingParam}`;
   const controller = new AbortController();
   let timedOut = false;
-  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, SERVICES.timeoutMs || 10000);
+  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, (kind === 'mapbox' ? SERVICES.mapbox?.timeoutMs : SERVICES.timeoutMs) || 10000);
   const onAbort = () => controller.abort();
   if (signal?.aborted) controller.abort();
   else signal?.addEventListener('abort', onAbort, {once: true});
