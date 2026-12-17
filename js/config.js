@@ -10,7 +10,7 @@ export const SERVICES = {
   timeoutMs: 10000,
   // Live traffic (owner-approved Dec 17). Public, URL-restricted Mapbox token, set by the owner.
   // Empty = no traffic: routes come from the OSRM demo server as before.
-  mapbox: {token: '', directions: 'https://api.mapbox.com/directions/v5/mapbox/driving-traffic/'},
+  mapbox: {token: 'pk.eyJ1IjoibWl0Y2hpZnlvIiwiYSI6ImNteHJqYzN5MjAwNmYyeW9pMGoyam9zeGkifQ.yCDE5S4KKIaRwI7DhuN6xA', directions: 'https://api.mapbox.com/directions/v5/mapbox/driving-traffic/'},
 };
 
 export const GPS = {
