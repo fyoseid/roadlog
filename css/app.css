@@ -339,3 +339,15 @@ body.driving .map-compass{z-index:650}
 .planning-options{margin-top:14px;padding-top:8px;border-top:1px solid var(--line)}
 
 .route-mode{border:1px solid var(--line);border-radius:12px;margin:12px 0;padding:8px;min-width:0}.route-mode legend{font-size:13px;font-weight:600;padding:0 6px}.route-mode-actions{display:flex;gap:6px}.route-mode-actions button{flex:1;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--soft);color:var(--ink);font-weight:600}.route-mode-actions button[aria-pressed=true]{background:#2466db;color:#fff;border-color:#2466db}.route-mode-actions button:disabled{opacity:.4}.route-mode>.ghost{min-height:44px;width:100%}
+#reportfab{position:fixed;left:12px;z-index:650;bottom:calc(24px + var(--sab))}
+body.driving #reportfab{left:auto;right:12px;bottom:calc(var(--nav-h) + 128px)}
+#reportDialog,#reportCard{box-sizing:border-box;width:min(92vw,26rem);border:0;border-radius:16px;padding:16px;color:var(--ink);background:var(--bg)}
+#reportDialog::backdrop,#reportCard::backdrop{background:#11182799}
+#reportDialog h2,#reportCard h2{margin:0 0 6px;font-size:20px}
+.report-safety,.report-meta,.report-where{font-size:13px;color:var(--mute);margin:4px 0 10px}
+.report-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+.report-grid button{min-height:64px;border:1px solid var(--line);border-radius:12px;background:var(--soft);color:var(--ink);font-weight:600;font-size:15px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.report-grid button span{font-size:24px}
+.report-actions{display:flex;gap:8px;margin-bottom:8px}.report-actions button{flex:1;min-height:48px;border-radius:12px;border:1px solid var(--line);font-weight:600;background:var(--soft);color:var(--ink)}
+#reportDialog>button,#reportCard>button{width:100%;min-height:44px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--ink)}
+.report-pin{display:grid;place-items:center;background:#fff;border:2px solid #f59e0b;border-radius:50%;box-shadow:0 2px 6px #0003}.report-pin span{font-size:18px;line-height:1}
