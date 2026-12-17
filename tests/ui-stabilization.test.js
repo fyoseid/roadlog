@@ -183,3 +183,62 @@ test('map uses refreshed runs ahead, clips overshoot and falls back when before 
  assert.match(trafficLegend(route,100),/Heavy/);
  assert.equal(trafficLegend({...route,liveTraffic:{...route.liveTraffic,traffic:[]}},100),'');
 });
+
+import {savedRouteRows,routeTemplateControl,preview,searchLive} from '../js/ui.js';
+test('custom route templates retain stop order and rename without touching places or trip storage',()=>{
+ const old=globalThis.localStorage,data=new Map();
+ globalThis.localStorage={getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)};
+ try{
+  const dest={id:'d',name:'Cafe',lat:39,lon:-94,sub:'Main St',hasStreet:true};
+  const stops=[[39.1,-94.1],[39.2,-94.2]];
+  assert.ok(places.saveNamed(dest,'Favorite cafe'));
+  const first=places.saveRoute({name:'  Saturday  ',dest,stops,origin:[1,2]});
+  assert.equal(first.name,'Saturday');
+  assert.deepEqual(first.stops,stops);
+  assert.equal('origin' in first,false);
+  stops.reverse();dest.name='Elsewhere';
+  assert.deepEqual(places.getSavedRoute(first.id).stops,[[39.1,-94.1],[39.2,-94.2]]);
+  assert.equal(places.getSavedRoute(first.id).dest.name,'Cafe');
+  const edited=places.saveRoute({id:first.id,name:'Sunday',dest,stops});
+  assert.equal(edited.id,first.id);assert.equal(places.savedRoutes().length,1);
+  assert.deepEqual(places.getSavedRoute(first.id).stops,stops);
+  assert.equal(places.getSavedRoute(first.id).name,'Sunday');
+  assert.equal(places.saved()[0].name,'Favorite cafe');
+  assert.equal(places.removeSavedRoute(first.id),true);
+  assert.equal(places.getSavedRoute(first.id),undefined);
+  assert.equal(places.saved().length,1);
+ }finally{globalThis.localStorage=old;}
+});
+test('custom route rejects invalid stops, stale IDs, and storage failures without dropping saved routes',()=>{
+ const old=globalThis.localStorage,data=new Map();
+ globalThis.localStorage={getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)};
+ try{
+  const dest={name:'Cafe',lat:39,lon:-94};
+  for(const stops of [null,[[91,0]],[[0,181]],[[0,NaN]],[[1,2,3]],Array(9).fill([0,0])])assert.equal(places.saveRoute({name:'Invalid',dest,stops}),null);
+  assert.equal(places.saveRoute({name:' ',dest,stops:[]}),null);
+  assert.equal(places.saveRoute({id:'missing',name:'Missing',dest,stops:[]}),null);
+  for(let i=0;i<50;i++)assert.ok(places.saveRoute({name:'Trip '+i,dest,stops:[]}));
+  assert.equal(places.saveRoute({name:'Too many',dest,stops:[]}),null);
+  assert.equal(places.savedRoutes().length,50);
+  const first=places.savedRoutes()[0];
+  globalThis.localStorage.setItem=()=>{throw Error('quota')};
+  assert.equal(places.saveRoute({...first,name:'New name'}),null);
+  assert.equal(places.removeSavedRoute(first.id),false);
+  assert.equal(places.getSavedRoute(first.id).name,first.name);
+  data.set('roadlog.routes.v1',JSON.stringify([null,{id:'broken',name:'Bad',dest,stops:[[NaN,0]]},first]));
+  assert.deepEqual(places.savedRoutes(),[first]);
+ }finally{globalThis.localStorage=old;}
+});
+test('saved route controls escape user names and never offer stops when engine unavailable',()=>{
+ const dest={name:'Cafe <test>',lat:39,lon:-94};
+ const r={id:'abc"def',name:'<Weekend>',dest,stops:[[39,-94]]};
+ assert.match(savedRouteRows([r]),/data-saved-route="abc&quot;def"/);
+ assert.match(savedRouteRows([r]),/&lt;Weekend&gt;.*1 stop · Cafe &lt;test&gt;/);
+ assert.match(routeTemplateControl(r),/Edit saved route · &lt;Weekend&gt;/);
+ assert.match(searchHome({cats:[],saved:[],recent:[],tripsAt:()=>0,savedRoutes:[r]}),/Saved routes/);
+ assert.doesNotMatch(searchLive({q:'Weekend',cats:[],items:[],savedRoutes:[r]}),/No places found/);
+ const opts={dest,route:null,hist:null,demoHere:0};
+ assert.doesNotMatch(preview(opts),/save-route/);
+ assert.doesNotMatch(preview({...opts,stops:[],addingStop:true}),/save-route/);
+ assert.match(preview({...opts,stops:[],routeTemplate:r}),/Edit saved route/);
+});

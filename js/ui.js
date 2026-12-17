@@ -41,7 +41,7 @@ export function stopEditor(stops, adding=false) {
   return `<div class="stop-editor"><h3>Stops (${stops.length}/8)</h3>${stops.length?`<ol>${stops.map((p,i)=>`<li><div><b>Stop ${i+1}</b><small>${p[0].toFixed(5)}, ${p[1].toFixed(5)}</small></div><button data-act="stop-up" data-index="${i}" aria-label="Move stop ${i+1} up" ${i===0?'disabled':''}>↑</button><button data-act="stop-down" data-index="${i}" aria-label="Move stop ${i+1} down" ${i===stops.length-1?'disabled':''}>↓</button><button data-act="stop-remove" data-index="${i}" aria-label="Remove stop ${i+1}">×</button></li>`).join('')}</ol>`:''}<button class="ghost" data-act="${adding?'stop-cancel':'stop-add'}" ${!adding&&stops.length>=8?'disabled':''}>${adding?'Cancel map selection':'+ Add stop on map'}</button>${adding?'<p class="fine">Tap the map to add a stop.</p>':''}</div>`;
 }
 // ---- destination preview: current route estimate, then personal history ----
-export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, hist, pattern, demoHere, error, saved, fromM, stops=null, addingStop=false}) {
+export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, hist, pattern, demoHere, error, saved, fromM, stops=null, addingStop=false, routeTemplate=null}) {
   let top;
   if (error) top = `<p class="muted" style="margin-top:12px">${f.esc(error)}</p><div class="btns"><button class="ghost" data-act="retry">Try again</button></div>`;
   else if (!route) top = '<div class="big" style="margin-top:12px"><span class="t num" style="color:#a7b1af">…</span><span class="e">Finding the best route</span></div>';
@@ -73,7 +73,7 @@ export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, 
   const back = dest.fromList ? '<button class="iconbtn" data-act="back" aria-label="Back to results"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' : '';
   return `<button class="grab" type="button" aria-label="Swipe up to expand or down to collapse"></button><div class="head">${back}<div style="flex:1"><h2>${f.esc(dest.name)}</h2>${meta ? `<p class="sub">${f.esc(meta)}</p>` : ''}<p class="sub">${f.esc(placeAddress(dest))}</p>
       ${dest.status ? `<p class="sub"><em class="${dest.status.open ? 'op' : 'cl'}" style="font-style:normal;font-weight:600">${f.esc(dest.status.text)}</em></p>` : ''}</div>
-    <button class="iconbtn" data-act="save" aria-label="${saved ? 'Edit saved location' : 'Save and name this place'}" title="${saved?'Edit saved location':'Save location'}">${starIcon(saved)}</button>${closeBtn}</div>${stops===null?'':stopEditor(stops,addingStop)}${top}${btns}${mem}`;
+    <button class="iconbtn" data-act="save" aria-label="${saved ? 'Edit saved location' : 'Save and name this place'}" title="${saved?'Edit saved location':'Save location'}">${starIcon(saved)}</button>${closeBtn}</div>${stops===null?'':stopEditor(stops,addingStop)}${stops===null||addingStop?'':routeTemplateControl(routeTemplate)}${top}${btns}${mem}`;
 }
 
 // Load the optional Claude engine only when a real drive has a traffic-aware
@@ -269,21 +269,27 @@ function resultRow(r, i, visits) {
     <span class="dm num">${r.distM != null ? f.dist(r.distM) : ''}</span></button>`;
 }
 
-export function searchHome({cats, saved, recent, gpsOff, manual, tripsAt}) {
+export function routeTemplateControl(template) {
+  return `<button class="ghost" data-act="save-route">${template?'Edit saved route · '+f.esc(template.name):'Save custom route'}</button>`;
+}
+export function savedRouteRows(routes=[]) {
+  return routes.length ? `<div class="note">Saved routes</div>${routes.map(r=>`<button class="res" data-saved-route="${f.esc(r.id)}"><span class="ic theme-violet">${icon('')}</span><span class="tx"><b>${f.esc(r.name)}</b><small>${r.stops.length} stop${r.stops.length===1?'':'s'} · ${f.esc(r.dest.name)}</small></span></button>`).join('')}` : '';
+}
+export function searchHome({cats, saved, recent, gpsOff, manual, tripsAt, savedRoutes=[]}) {
   const place = p => `<button class="res" data-place="${f.esc(JSON.stringify({id:p.id || '',originalName:p.originalName || p.name,name: p.name, sub: p.sub || '', hasStreet: p.hasStreet === true, lat: p.lat, lon: p.lon, category: p.category || ''}))}"><span class="ic">${p.star ? starIcon(true) : clockIcon}</span><span class="tx"><b>${f.esc(p.name)}</b><small>${f.esc(placeAddress(p))}</small>${tripsAt(p) ? `<small class="st"><em class="hv">${tripsAt(p)} past trip${tripsAt(p) > 1 ? 's' : ''}</em></small>` : ''}</span></button>`;
   return `<button class="res savehere" data-act="savehere"><span class="ic theme-violet">${starIcon(true)}</span><span class="tx"><b>Save current location</b><small>${gpsOff?'Save map center instead':'Give this spot a custom name'}</small></span></button><div class="chips">${cats.slice(0, 12).map(c => `<button class="chipbtn" data-cat="${c.id}">${icon(c.id)}${f.esc(c.chip)}</button>`).join('')}</div>
     ${gpsOff ? `<div class="note">${manual ? 'Searching from the point you picked.' : 'Location is off, so searches use the map center. Long-press the map to set where you are.'}</div>` : ''}
-    ${saved.length ? `<div class="note">Saved</div>${saved.map(p => place({...p, star: true})).join('')}` : ''}
+    ${savedRouteRows(savedRoutes)}${saved.length ? `<div class="note">Saved</div>${saved.map(p => place({...p, star: true})).join('')}` : ''}
     ${recent.length ? `<div class="note">Recent</div>${recent.map(place).join('')}` : ''}
-    ${!saved.length && !recent.length ? '<div class="note">Search for a business, a type of place like "gas", or an address.</div>' : ''}`;
+    ${!saved.length && !recent.length && !savedRoutes.length ? '<div class="note">Search for a business, a type of place like "gas", or an address.</div>' : ''}`;
 }
 
-export function searchLive({q, cats, saved=[], items, loading, error, more, source, visits}) {
-  return `${saved.map(p=>`<button class="res" data-place="${f.esc(JSON.stringify(p))}"><span class="ic theme-violet">${starIcon(true)}</span><span class="tx"><b>${f.esc(p.name)}</b><small>${f.esc(placeAddress(p))}</small></span></button>`).join('')}${cats.map(c => `<button class="res" data-cat="${c.id}"><span class="ic">${icon(c.id)}</span><span class="tx"><b>${f.esc(c.label)}</b><small>Nearby, closest first</small></span></button>`).join('')}
+export function searchLive({q, cats, saved=[], items, loading, error, more, source, visits, savedRoutes=[]}) {
+  return `${savedRouteRows(savedRoutes)}${saved.map(p=>`<button class="res" data-place="${f.esc(JSON.stringify(p))}"><span class="ic theme-violet">${starIcon(true)}</span><span class="tx"><b>${f.esc(p.name)}</b><small>${f.esc(placeAddress(p))}</small></span></button>`).join('')}${cats.map(c => `<button class="res" data-cat="${c.id}"><span class="ic">${icon(c.id)}</span><span class="tx"><b>${f.esc(c.label)}</b><small>Nearby, closest first</small></span></button>`).join('')}
     ${items.map((r, i) => resultRow(r, i, visits)).join('')}
     ${loading ? `<div class="note load"><span class="spin"></span>${items.length ? 'Finding more nearby…' : 'Searching…'}</div>` : ''}
     ${!loading && error && !items.length ? '<div class="note">Search isn\'t reachable right now. <button class="link" data-act="retry">Try again</button></div>' : ''}
-    ${!loading && !error && !items.length && !cats.length && !saved.length ? `<div class="note">No places found for "${f.esc(q)}". Try a different spelling, or add a city.</div>` : ''}
+    ${!loading && !error && !items.length && !cats.length && !saved.length && !savedRoutes.length ? `<div class="note">No places found for "${f.esc(q)}". Try a different spelling, or add a city.</div>` : ''}
     ${more && !loading ? `<button class="res all" data-act="all"><span class="ic">${icon('', '#13665f')}</span><span class="tx"><b>Show all on the map</b><small>${f.esc(source)}</small></span></button>` : ''}`;
 }
 
