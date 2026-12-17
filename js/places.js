@@ -48,12 +48,12 @@ const validPoint = p => Array.isArray(p) && p.length === 2 &&
 const validStops = s => Array.isArray(s) && s.length<=8 && s.every(validPoint);
 const validDest = d => d && typeof d.name==='string' && d.name.trim() && validPoint([d.lat,d.lon]);
 const validTemplate = r => r && typeof r.id==='string' && r.id && typeof r.name==='string' &&
-  r.name.trim() && validDest(r.dest) && validStops(r.stops);
+  r.name.trim() && validDest(r.dest) && validStops(r.stops) && (r.roundTrip!==true || r.stops.length<8);
 export const savedRoutes = () => read(K_ROUTES).filter(validTemplate);
 export const getSavedRoute = id => savedRoutes().find(r=>r.id===id);
-export function saveRoute({id=null,name,dest,stops,avoid}={}) {
+export function saveRoute({id=null,name,dest,stops,avoid,roundTrip=false}={}) {
   name=String(name??'').trim().slice(0,80);
-  if(!name||!validDest(dest)||!validStops(stops))return null;
+  if(!name||!validDest(dest)||!validStops(stops)||(roundTrip===true&&stops.length>=8))return null;
   const list=savedRoutes();
   if(id && !list.some(r=>r.id===id))return null;
   if(!id && list.length>=50)return null;
@@ -61,7 +61,7 @@ export function saveRoute({id=null,name,dest,stops,avoid}={}) {
     do {id=globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);}
     while(list.some(r=>r.id===id));
   }
-  const entry={id,name,dest:slim(dest),stops:stops.map(p=>p.slice()),...(Array.isArray(avoid)?{avoid:normalizeAvoid(avoid)}:{}),at:Date.now()};
+  const entry={id,name,dest:slim(dest),stops:stops.map(p=>p.slice()),...(Array.isArray(avoid)?{avoid:normalizeAvoid(avoid)}:{}),...(roundTrip===true?{roundTrip:true}:{}),at:Date.now()};
   return write(K_ROUTES,[entry,...list.filter(r=>r.id!==id)])?entry:null;
 }
 export function removeSavedRoute(id) {
