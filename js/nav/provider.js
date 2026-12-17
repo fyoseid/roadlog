@@ -13,6 +13,8 @@ const TYPE_MAP = {
 const STEP_TYPES = new Set(['depart','turn','continue','merge','on_ramp','off_ramp','fork',
   'roundabout','exit_roundabout','end_of_road','arrive','waypoint']);
 export const MAX_STOPS = 8;
+// Road types a driver can ask to avoid. Only Mapbox can honour them; the free OSRM demo server cannot.
+export const AVOID_TYPES = Object.freeze(['motorway', 'toll', 'ferry']);
 const MODIFIERS = new Set(['left','slight left','sharp left','right','slight right','sharp right','straight','uturn']);
 const validPoint = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) &&
   Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180;
@@ -98,7 +100,11 @@ function convertRoute(raw, index) {
 
 // stops: optional intermediate [lat, lon] points, visited in order (at most MAX_STOPS).
 // The public OSRM server returns no alternatives for multi-stop requests, so none are asked for.
-async function routeFrom(kind, {origin, destination, stops = [], alternatives = true, heading, signal} = {}) {
+async function routeFrom(kind, {origin, destination, stops = [], alternatives = true, heading, signal, avoid = []} = {}) {
+  if (!Array.isArray(avoid) || !avoid.every(a => AVOID_TYPES.includes(a)))
+    throw new TypeError(`avoid must list only ${AVOID_TYPES.join(', ')}`);
+  avoid = [...new Set(avoid)];
+  const applied = kind === 'mapbox' ? avoid : [];
   if (!validPoint(origin) || !validPoint(destination))
     throw new TypeError('origin and destination must be [lat, lon] coordinate pairs');
   if (!Array.isArray(stops) || stops.length > MAX_STOPS || !stops.every(validPoint))
@@ -112,7 +118,7 @@ async function routeFrom(kind, {origin, destination, stops = [], alternatives = 
     ? `&bearings=${encodeURIComponent(`${Math.round(((heading % 360) + 360) % 360)},45` + ';'.repeat(stops.length + 1))}` : '';
   const url = kind === 'mapbox'
     // Mapbox returns at most 1 alternative; annotations give per-segment congestion for the map and delay
-    ? `${SERVICES.mapbox.directions}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${alternatives ? 'true' : 'false'}&annotations=congestion,duration${headingParam}&access_token=${encodeURIComponent(SERVICES.mapbox.token)}`
+    ? `${SERVICES.mapbox.directions}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${alternatives ? 'true' : 'false'}&annotations=congestion,duration${applied.length ? `&exclude=${applied.join(',')}` : ''}${headingParam}&access_token=${encodeURIComponent(SERVICES.mapbox.token)}`
     : `${SERVICES.router}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${altParam}${headingParam}`;
   const controller = new AbortController();
   let timedOut = false;
@@ -145,8 +151,8 @@ async function routeFrom(kind, {origin, destination, stops = [], alternatives = 
     if (data?.code !== 'Ok' || !Array.isArray(data.routes) || !data.routes.length)
       throw fail('bad_response', data?.message || 'Routing service returned no valid routes');
     const routes = data.routes.slice(0, alternatives ? maxRoutes : 1).map((r, i) => kind === 'mapbox' ? withTraffic(convertRoute(r, i), r) : convertRoute(r, i)).sort((a,b) => a.durationS - b.durationS || a.distanceM - b.distanceM);
-    for (const r of routes) r.stops = stops.map(p => p.slice());
-    return {routes, provider: kind, trafficAware: kind === 'mapbox', origin: origin.slice(), destination: destination.slice(), stops: stops.map(p => p.slice()), requestedAt: Date.now()};
+    for (const r of routes) { r.stops = stops.map(p => p.slice()); r.avoid = applied.slice(); r.avoidRequested = avoid.slice(); }
+    return {routes, provider: kind, trafficAware: kind === 'mapbox', avoid: applied.slice(), avoidRequested: avoid.slice(), origin: origin.slice(), destination: destination.slice(), stops: stops.map(p => p.slice()), requestedAt: Date.now()};
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
@@ -157,10 +163,19 @@ async function routeFrom(kind, {origin, destination, stops = [], alternatives = 
 // Route with live traffic when a Mapbox token is set; otherwise (or if Mapbox fails for any reason
 // but a cancel or "no road") the OSRM demo server, so navigation never depends on the traffic service.
 export const trafficConfigured = () => typeof SERVICES.mapbox?.token === 'string' && SERVICES.mapbox.token.length > 0;
+// avoid: road types to stay off. If no route exists without them, the route that uses them is returned
+// with set.avoidRelaxed = true. On OSRM (no token, or Mapbox down) nothing can be avoided: set.avoid is [],
+// while set.avoidRequested keeps the request, so the screen can say so and reroutes keep asking for it.
 export async function route(opts = {}) {
   if (!trafficConfigured()) return routeFrom('osrm', opts);
   try { return await routeFrom('mapbox', opts); }
   catch (e) {
+    if (e.code === 'no_route' && opts.avoid?.length) {
+      const set = await routeFrom('mapbox', {...opts, avoid: []});
+      set.avoidRequested = [...new Set(opts.avoid)]; set.avoidRelaxed = true;
+      for (const r of set.routes) { r.avoidRequested = set.avoidRequested.slice(); r.avoidRelaxed = true; }
+      return set;
+    }
     if (e instanceof TypeError || e.code === 'aborted' || e.code === 'no_route') throw e;
     const set = await routeFrom('osrm', opts);
     set.trafficError = e.code || 'error';
