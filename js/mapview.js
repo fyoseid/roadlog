@@ -3,7 +3,7 @@ import {SERVICES} from './config.js';
 import {roadlogStyle} from './mapstyle.js';
 import {signVisual} from './road-sign-ui.js';
 import {pointAt, hav} from './geo.js';
-import {trafficSnapshot} from './ui.js';
+import {trafficSnapshot, activePracticeReports, validPracticePoint} from './ui.js';
 
 const ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · <a href="https://project-osrm.org">OSRM</a> · <a href="https://photon.komoot.io">Photon</a>';
 const VECTOR_ATTR = '<a href="https://openfreemap.org">OpenFreeMap</a> · <a href="https://www.openmaptiles.org/">OpenMapTiles</a> · ' + ATTR;
@@ -122,7 +122,7 @@ export function createMapView(el) {
       onFallback: () => { base = 'raster'; showRaster(); },
     });
   }
-  let resultsLayer = null, resultMarkers = [], altLines = [], roadLayer = null, stopsLayer = null;
+  let resultsLayer = null, resultMarkers = [], altLines = [], roadLayer = null, stopsLayer = null, practiceLayer = null;
   let trafficLayers=[], trafficEnabled=false, trafficSource=null;
   const clearTraffic=()=>{for(const x of trafficLayers)map.removeLayer(x.line);trafficLayers=[];};
   const drawTraffic=(route,enabled=true,alongM)=>{clearTraffic();trafficEnabled=enabled;trafficSource=trafficSnapshot(route,alongM);if(!enabled)return;
@@ -158,6 +158,15 @@ export function createMapView(el) {
     clearMe() { if (me) map.removeLayer(me); if (acc) map.removeLayer(acc); me = acc = null; },
     setNavMode(on) { navMode = on; if (acc && on) { map.removeLayer(acc); acc = null; } if (me) me.setIcon(on ? carIcon() : dotIcon); },
     setDest(d) { if (dest) map.removeLayer(dest); dest = d ? L.marker([d.lat, d.lon], {icon: pinIcon, keyboard: false, interactive: false}).addTo(map) : null; },
+    setPracticeReports(reports,selected=null) {
+      if(practiceLayer)map.removeLayer(practiceLayer);
+      practiceLayer=null;
+      const active=activePracticeReports(reports);
+      if(!active.length&&!validPracticePoint(selected))return;
+      practiceLayer=L.layerGroup().addTo(map);
+      for(const r of active) L.marker(r.point,{interactive:false,keyboard:false,title:'Practice report · unverified',icon:L.divIcon({className:'',html:'<span class="practice-marker">TEST</span>',iconSize:[44,26],iconAnchor:[22,13]})}).addTo(practiceLayer);
+      if(validPracticePoint(selected))L.circleMarker(selected,{radius:10,color:'#6132a4',weight:3,fillOpacity:.12,interactive:false}).addTo(practiceLayer);
+    },
     setStops(stops) {
       if(stopsLayer)map.removeLayer(stopsLayer);
       stopsLayer=L.layerGroup().addTo(map);
