@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {rank,searchPhoton} from '../js/search.js';
-import {placeAddress,searchHome} from '../js/ui.js';
+import {placeAddress,searchHome,laneRow,routeChoiceCards,personalTripEstimate,discoveryCategories} from '../js/ui.js';
 import * as places from '../js/places.js';
 
 test('Photon keeps street address even when street equals the result title',async()=>{
@@ -43,7 +43,7 @@ test('turn preview pauses rather than displays stale navigation',()=>{
  assert.match(html,/Directions paused/);assert.doesNotMatch(html,/Old Road/);
 });
 
-import {loadMarkerSelector,driveMarkerPoint} from '../js/mapview.js';
+import {loadMarkerSelector,driveMarkerPoint,roadSignMarkerPoint} from '../js/mapview.js';
 test('optional marker engine loads only when its capability exists and fails back safely',async()=>{
  let called=0;
  const select=()=>null;
@@ -304,4 +304,80 @@ test('saved route avoidance is independent of the general preference and legacy 
   assert.deepEqual(places.templateAvoid(oldTemplate,readAvoid()),['motorway']);
   assert.match(preview({dest,stops:[],avoid:places.templateAvoid(saved,readAvoid()),routeTemplate:saved}),/data-avoid="toll" aria-pressed="true"/);
  }finally{globalThis.localStorage=old;}
+});
+
+
+import {renderSpeedLimit} from '../js/ui.js';
+test('mapped speed sign has a non-color warning and resets its accessible description on end or unknown data',()=>{
+ const mock=()=>{const classes=new Set(),attrs=new Map();return {classes,attrs,textContent:'',classList:{toggle:(name,on)=>on?classes.add(name):classes.delete(name)},setAttribute:(name,v)=>attrs.set(name,v)};};
+ const sign=mock(),value=mock(),warning=mock(),el={sign,value,warning};
+ renderSpeedLimit(el,35,false);
+ assert.equal(value.textContent,'35');
+ assert.equal(sign.attrs.get('aria-label'),'Mapped speed limit: 35 mph');
+ assert.equal(warning.classes.has('hide'),true);
+ renderSpeedLimit(el,35,true);
+ assert.equal(sign.classes.has('over'),true);
+ assert.equal(warning.classes.has('hide'),false);
+ assert.equal(sign.attrs.get('aria-label'),'Over the mapped speed limit: 35 mph');
+ renderSpeedLimit(el,35,false);
+ assert.equal(sign.classes.has('over'),false);
+ assert.equal(warning.classes.has('hide'),true);
+ renderSpeedLimit(el,35,true);
+ renderSpeedLimit(el,null,true); // unknown data must suppress even a stale warning
+ assert.equal(value.textContent,'–');
+ assert.equal(sign.classes.has('over'),false);
+ assert.equal(warning.classes.has('hide'),true);
+ assert.equal(sign.attrs.get('aria-label'),'Mapped speed limit unavailable');
+ renderSpeedLimit(el,45,true);
+ renderSpeedLimit(el); // endUi call: clear visual and accessible state
+ assert.equal(value.textContent,'–');
+ assert.equal(sign.classes.has('over'),false);
+ assert.equal(warning.classes.has('hide'),true);
+ assert.equal(sign.attrs.get('aria-label'),'Mapped speed limit unavailable');
+});
+test('route-confirmed road signs are visually anchored to the route line, not nearby roads',()=>{
+ const route={coords:[[39,-94],[39.002,-94]],cum:[0,222.39]};
+ const sign={lat:39.001,lon:-94.0001,source:'route',direction:'matches',atM:111.195};
+ const point=roadSignMarkerPoint(sign,route);
+ assert.ok(Math.abs(point[0]-39.001)<1e-9);assert.equal(point[1],-94);
+ assert.deepEqual(roadSignMarkerPoint({...sign,source:'road'},route),[sign.lat,sign.lon]);
+ assert.deepEqual(roadSignMarkerPoint({...sign,direction:'unknown'},route),[sign.lat,sign.lon]);
+ assert.deepEqual(roadSignMarkerPoint({...sign,atM:300},route),[sign.lat,sign.lon]);
+ assert.deepEqual(roadSignMarkerPoint({...sign,lon:-94.01},route),[sign.lat,-94.01]);
+ assert.equal(roadSignMarkerPoint({...sign,lat:95},route),null);
+ assert.deepEqual(roadSignMarkerPoint(sign,null),[sign.lat,sign.lon]);
+});
+test('lane guidance announces usable lane positions from the left instead of only visual highlights',()=>{
+ const lanes=[{dirs:['left'],valid:false},{dirs:['straight'],valid:true},{dirs:['straight'],valid:false},{dirs:['right'],valid:true}];
+ const html=laneRow(lanes);
+ assert.match(html,/lanes 2, 4 of 4, counting from the left/);
+ assert.equal((html.match(/class="lane ok"/g)||[]).length,2);
+ assert.match(laneRow(lanes.slice(0,3)),/lane 2 of 3, counting from the left/);
+ assert.equal(laneRow(lanes.map(l=>({...l,valid:false}))), '');
+ assert.equal(laneRow(lanes.map(l=>({...l,valid:true}))), '');
+});
+
+test('route comparisons label fastest and shortest independently, with honest rounded time differences', async()=>{
+ const {labelRoutes}=await import('../js/routing.js');
+ const routes=[{durationS:600,distanceM:10000,summary:'Main & <Road>'},{durationS:749,distanceM:9000,summary:'Side Road'},{durationS:610,distanceM:11000}];
+ const html=routeChoiceCards(labelRoutes({routes}).routes,1);
+ assert.match(html,/Fastest/);assert.match(html,/Shortest/);
+ assert.match(html,/data-route="1" role="radio" aria-checked="true"/);
+ assert.match(html,/\+2 min vs fastest/);assert.match(html,/Same rounded ETA/);assert.match(html,/Main &amp; &lt;Road&gt;/);
+ assert.equal(routeChoiceCards(routes.slice(0,1),0),'');
+});
+test('personal estimate communicates sample size, variation and non-live history',()=>{
+ const sample={n:5,medianS:1500,lowS:1200,highS:1800,scope:'same_time'};
+ const html=personalTripEstimate(sample);
+ assert.match(html,/25 min/);assert.match(html,/20 min–30 min/);assert.match(html,/5 real trips/);assert.match(html,/not a live ETA/);
+ assert.equal(personalTripEstimate({...sample,n:2}),'');assert.equal(personalTripEstimate(null),'');
+});
+test('place discovery is opt-in beyond quick categories and keeps all categories available',async()=>{
+ const {CATEGORIES}=await import('../js/search.js');
+ const html=discoveryCategories(CATEGORIES),more=html.indexOf('<details');
+ assert.ok(html.indexOf('data-cat="fuel"')<more);assert.ok(html.indexOf('data-cat="parking"')<more);
+ assert.ok(html.indexOf('data-cat="rest"')>more);assert.ok(html.indexOf('data-cat="hotel"')>more);
+ for(const c of CATEGORIES)assert.equal(html.split('data-cat="'+c.id+'"').length,2);
+ const search=searchHome({cats:CATEGORIES,saved:[],recent:[],tripsAt:()=>0});
+ assert.match(search,/Privacy &amp; map data/);assert.match(search,/sent to map and routing services/);
 });
