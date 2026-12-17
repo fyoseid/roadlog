@@ -68,7 +68,7 @@ export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, 
       </div>${cmp}${pat}${demoHere ? `<p class="fine">Plus ${demoHere} demo drive${demoHere > 1 ? 's' : ''}, not counted.</p>` : ''}</div>`;
   }
 
-  const btns = route ? `<div class="btns">${startReal ? '<button class="primary" data-act="start"><svg width="20" height="20" viewBox="0 0 24 24" fill="#fff"><path d="M12 2 4.5 20.3l.7.7L12 18l6.8 3 .7-.7z"/></svg>Start</button>' : ''}<button class="ghost" data-act="demo">Demo drive</button></div>${gpsNote ? `<p class="fine">${gpsNote}</p>` : ''}` : '';
+  const btns = route && !addingStop ? `<div class="btns">${startReal ? '<button class="primary" data-act="start"><svg width="20" height="20" viewBox="0 0 24 24" fill="#fff"><path d="M12 2 4.5 20.3l.7.7L12 18l6.8 3 .7-.7z"/></svg>Start</button>' : ''}<button class="ghost" data-act="demo">Demo drive</button></div>${gpsNote ? `<p class="fine">${gpsNote}</p>` : ''}` : '';
   const meta = [dest.category, fromM != null ? f.dist(fromM) + ' away' : ''].filter(Boolean).join(' · ');
   const back = dest.fromList ? '<button class="iconbtn" data-act="back" aria-label="Back to results"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' : '';
   return `<button class="grab" type="button" aria-label="Swipe up to expand or down to collapse"></button><div class="head">${back}<div style="flex:1"><h2>${f.esc(dest.name)}</h2>${meta ? `<p class="sub">${f.esc(meta)}</p>` : ''}<p class="sub">${f.esc(placeAddress(dest))}</p>
@@ -80,7 +80,10 @@ export function trafficPreview(route) {
   if(!route?.trafficAware) return '<p class="fine">Estimate without live traffic.</p>';
   const typical=Number.isFinite(route.durationTypicalS)?' · Typical '+f.dur(route.durationTypicalS):'';
   const delay=Number.isFinite(route.trafficDelayS)?' · +'+Math.ceil(Math.max(0,route.trafficDelayS)/60)+' min traffic':' · Delay unavailable';
-  return `<p class="fine">Live traffic (Mapbox) estimate${typical}${delay}</p>`;
+  return `<p class="fine">Live traffic (Mapbox) estimate${typical}${delay}</p>${trafficLegend(route)}`;
+}
+export function trafficLegend(route) {
+  return route?.trafficAware&&route.traffic?.length?'<div class="traffic-legend" aria-label="Mapped traffic congestion"><span class="traffic-low">Free</span><span class="traffic-moderate">Moderate</span><span class="traffic-heavy">Heavy</span><span class="traffic-severe">Severe</span><span class="traffic-unknown">Unknown</span></div>':'';
 }
 export function trafficDelayText(route, state, data, demo=false, ageMs=0) {
   if(demo||!route?.trafficAware||state?.gps!=='ok'||state?.routeState!=='on_route'||!data?.available) return '';
