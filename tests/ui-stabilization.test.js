@@ -43,7 +43,7 @@ test('turn preview pauses rather than displays stale navigation',()=>{
  assert.match(html,/Directions paused/);assert.doesNotMatch(html,/Old Road/);
 });
 
-import {loadMarkerSelector,driveMarkerPoint} from '../js/mapview.js';
+import {loadMarkerSelector,driveMarkerPoint,roadSignMarkerPoint} from '../js/mapview.js';
 test('optional marker engine loads only when its capability exists and fails back safely',async()=>{
  let called=0;
  const select=()=>null;
@@ -304,4 +304,17 @@ test('saved route avoidance is independent of the general preference and legacy 
   assert.deepEqual(places.templateAvoid(oldTemplate,readAvoid()),['motorway']);
   assert.match(preview({dest,stops:[],avoid:places.templateAvoid(saved,readAvoid()),routeTemplate:saved}),/data-avoid="toll" aria-pressed="true"/);
  }finally{globalThis.localStorage=old;}
+});
+
+test('route-confirmed road signs are visually anchored to the route line, not nearby roads',()=>{
+ const route={coords:[[39,-94],[39.002,-94]],cum:[0,222.39]};
+ const sign={lat:39.001,lon:-94.0001,source:'route',direction:'matches',atM:111.195};
+ const point=roadSignMarkerPoint(sign,route);
+ assert.ok(Math.abs(point[0]-39.001)<1e-9);assert.equal(point[1],-94);
+ assert.deepEqual(roadSignMarkerPoint({...sign,source:'road'},route),[sign.lat,sign.lon]);
+ assert.deepEqual(roadSignMarkerPoint({...sign,direction:'unknown'},route),[sign.lat,sign.lon]);
+ assert.deepEqual(roadSignMarkerPoint({...sign,atM:300},route),[sign.lat,sign.lon]);
+ assert.deepEqual(roadSignMarkerPoint({...sign,lon:-94.01},route),[sign.lat,-94.01]);
+ assert.equal(roadSignMarkerPoint({...sign,lat:95},route),null);
+ assert.deepEqual(roadSignMarkerPoint(sign,null),[sign.lat,sign.lon]);
 });

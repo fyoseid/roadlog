@@ -56,11 +56,16 @@ function placeFabs() {
   show('fabs', !drive && h < innerHeight * 0.6); // a tall sheet covers the buttons, so hide them
   $('fabs').style.bottom = open ? (h + 14) + 'px' : '';
   if(drive) {
+    $('road-sign-legend').style.bottom='';
     const navH=$('navbar').offsetHeight;
     document.documentElement.style.setProperty('--nav-h',navH+'px');
     const bannerH=$('banner').offsetHeight;
     $('compass').style.top='calc(var(--sat) + '+(bannerH+24)+'px)';
-  } else $('compass').style.top='calc(var(--sat) + 84px)';
+  } else {
+    $('compass').style.top='calc(var(--sat) + 84px)';
+    show('road-sign-legend',open==='preview' && !!route?.routeSigns?.length && h<innerHeight*.65);
+    $('road-sign-legend').style.bottom=(h+12)+'px';
+  }
 }
 window.addEventListener('resize', placeFabs);
 installSheetGestures(['preview','trips','report','list'].map($),placeFabs);
@@ -359,7 +364,7 @@ async function chooseDest(d, keepStops=false) {
 function selectRoute(i, fit) {
   routeError = null; routeSel = i; route = routeSet.routes[i];
   mv.drawRoutes(routeSet.routes, i, k => {if(!addingStop)selectRoute(k, false);});
-  mv.setRoadSigns(route.routeSigns||[]); signsKey=''; // lights and signs along the chosen route (Mapbox)
+  mv.setRoadSigns(route.routeSigns||[],route); signsKey=''; // lights and signs along the chosen route (Mapbox)
   renderPreview();
   if (fit) mv.fit($('preview').offsetHeight);
 }
@@ -663,8 +668,8 @@ function updateRoad() {
   const info=roadSignView({road:drive.road,tracker:drive.signTracker,fix:drive.latestFix,state:drive.latestState,
     demo:drive.demo,routeMatches:drive.latestStateRoute===drive.route,route:drive.route});
   $('limitval').textContent=info.limit??'–';
-  const key=info.mapSigns.map(s=>[s.type,s.id,s.lat,s.lon,s.gates].join(':')).sort().join(',');
-  if(key!==signsKey){mv.setRoadSigns(info.mapSigns);signsKey=key;}
+  const key=info.mapSigns.map(s=>[s.type,s.id,s.lat,s.lon,s.gates,s.source,s.atM].join(':')).sort().join(',');
+  if(key!==signsKey){mv.setRoadSigns(info.mapSigns,drive.route);signsKey=key;}
   show('road-sign-legend',info.mapSigns.length>0);
   const html=roadSignPanel(info);
   if(html!==signPanelHtml){$('roadSignPanel').innerHTML=html;signPanelHtml=html;placeFabs();}

@@ -235,9 +235,14 @@ body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-seri
 .map-compass span{font-size:10px;font-weight:750}
 #road-sign-legend{position:fixed;bottom:calc(var(--nav-h) + 68px);left:12px;z-index:620;background:#fff;padding:6px 10px;border-radius:10px;font-size:11px;color:#526278;box-shadow:0 2px 9px #14263d20}
 .road-symbol{display:grid;place-items:center;pointer-events:none}
+.road-symbol .road-stop{border:2px solid #fff;box-sizing:border-box;filter:drop-shadow(0 1px 3px #14263d80)}
 .road-stop{display:grid;place-items:center;width:25px;height:25px;background:#c92539;color:#fff;font:700 7px system-ui;clip-path:polygon(30% 0,70% 0,100% 30%,100% 70%,70% 100%,30% 100%,0 70%,0 30%);box-shadow:0 1px 4px #0004}
-.road-signal{display:flex;flex-direction:column;align-items:center;gap:2px;background:#263348;border:1px solid white;border-radius:5px;padding:3px;width:13px}
-.road-signal i{width:6px;height:6px;border-radius:50%;background:#adb7c7}
+.road-signal{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;background:#172740;border:2px solid #e5edf9;border-radius:6px;padding:3px;width:18px;height:32px;box-sizing:border-box;box-shadow:0 1px 5px #14263d70}
+.road-signal i{width:6px;height:6px;border-radius:50%;flex:none}
+/* All three lamps are a static pictogram, never an indication of signal phase. */
+.road-signal i:nth-child(1){background:#f57a80}
+.road-signal i:nth-child(2){background:#f9d36c}
+.road-signal i:nth-child(3){background:#76cba0}
 #routeinfo{font-size:12px;color:#2466db;font-weight:600;margin-top:6px}
 #saveDialog{position:fixed;inset:0;z-index:980;background:#10243b66;display:grid;place-items:center;padding:18px}
 #saveDialog .box{background:#fff;border-radius:25px;width:min(100%,430px);padding:22px;box-shadow:0 12px 36px #14263d35}
