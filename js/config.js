@@ -8,6 +8,9 @@ export const SERVICES = {
   overpass: ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'], // nearby businesses and categories
   mapStyle: 'https://tiles.openfreemap.org/styles/positron', // free vector map, no key; recoloured in mapstyle.js
   timeoutMs: 10000,
+  // Live traffic (owner-approved Dec 17). Public, URL-restricted Mapbox token, set by the owner.
+  // Empty = no traffic: routes come from the OSRM demo server as before.
+  mapbox: {token: 'pk.eyJ1IjoibWl0Y2hpZnlvIiwiYSI6ImNteHJqYzN5MjAwNmYyeW9pMGoyam9zeGkifQ.yCDE5S4KKIaRwI7DhuN6xA', directions: 'https://api.mapbox.com/directions/v5/mapbox/driving-traffic/', timeoutMs: 6000},
 };
 
 export const GPS = {

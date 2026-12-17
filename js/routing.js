@@ -25,10 +25,10 @@ async function getJson(url, signal) {
 
 // RouteSet from the navigation provider (js/nav/provider.js, ChatGPT), with one retry on
 // network trouble. Best route first, then any alternatives the provider offers.
-export async function routes(from, to, {alternatives = true, signal, tries = 2, heading} = {}) {
+export async function routes(from, to, {alternatives = true, signal, tries = 2, heading, stops = []} = {}) {
   let err;
   for (let i = 0; i < tries; i++) {
-    try { return await provider.route({origin: from, destination: to, alternatives, heading, signal}); }
+    try { return await provider.route({origin: from, destination: to, stops, alternatives, heading, signal}); }
     catch (e) {
       err = e;
       if (!['network', 'timeout'].includes(e.code) || signal?.aborted) break;
@@ -40,11 +40,12 @@ export async function routes(from, to, {alternatives = true, signal, tries = 2, 
 
 // Try every alternative the provider is willing to return, then fall back
 // to an unconstrained heading only if the constrained request finds no road.
-export async function rerouteRoutes(from,to,{heading,signal}={}) {
-  try { return await routes(from,to,{alternatives:true,signal,tries:1,heading}); }
+// stops: the stops still to visit (reroute.remainingStops), kept on every reroute.
+export async function rerouteRoutes(from,to,{heading,signal,stops=[]}={}) {
+  try { return await routes(from,to,{alternatives:true,signal,tries:1,heading,stops}); }
   catch(e) {
     if(e.code!=='no_route'||!Number.isFinite(heading)||signal?.aborted)throw e;
-    return routes(from,to,{alternatives:true,signal,tries:1});
+    return routes(from,to,{alternatives:true,signal,tries:1,stops});
   }
 }
 
@@ -84,6 +85,7 @@ export function stepText(s, destName) {
   switch (s.type) {
     case 'depart': return `Head ${compass(s.bearingAfter || 0)}${road ? ' on ' + road : ''}`;
     case 'arrive': return 'Arrive at ' + (destName || 'your destination') + (side ? `, on the ${side}` : '');
+    case 'waypoint': return `Arrive at stop ${(s.stopIndex ?? 0) + 1}` + (side ? `, on the ${side}` : '');
     case 'continue': return (side || m === 'uturn' ? turn : 'Continue') + (road ? (side ? ' onto ' : ' on ') + road : '');
     case 'merge': return 'Merge' + (side ? ' ' + side : '') + onto;
     case 'on_ramp': return 'Take the ramp' + (side ? ' on the ' + side : '') + (road ? ' to ' + road : s.destinations ? ' toward ' + s.destinations : '');

@@ -8,6 +8,7 @@ export function signVisual(type) {
   switch(type) {
     case 'stop': return {label:labels.stop,html:'<span class="road-stop" aria-hidden="true">STOP</span>'};
     case 'traffic_signals': return {label:labels.traffic_signals,html:'<span class="road-signal" aria-hidden="true"><i></i><i></i><i></i></span>'};
+    case 'level_crossing': return {label:'Railroad crossing',html:'<svg class="road-crossing" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="12.5" fill="#facc15" stroke="#253044" stroke-width="2"/><path d="M8 8l12 12M20 8L8 20" stroke="#253044" stroke-width="2.5" stroke-linecap="round"/><path d="M6 14h3m10 0h3" stroke="#253044" stroke-width="2"/></svg>'};
     case 'give_way': return {label:labels.give_way,html:'<svg class="road-yield" viewBox="0 0 28 28" aria-hidden="true"><path d="M2 4h24L14 25Z" fill="#fff" stroke="#cb2538" stroke-width="3.4" stroke-linejoin="round"/><text x="14" y="10.5" text-anchor="middle" font-size="5" fill="#a61d30" font-weight="800">YIELD</text></svg>'};
     default: return null;
   }
@@ -40,6 +41,6 @@ export function roadSignPanel(view) {
   return `<div class="sign-panel-head"><strong>Upcoming mapped signs</strong><span>Not live</span></div>${signs.length?`<ul class="sign-cards">${signs.map(s=>{
     const visual=signVisual(s.type), label=s.type==='stop'&&s.allWay?'All-way stop':visual.label;
     const unknown=s.direction!=='matches';
-    return `<li>${visual.html}<div><strong>${esc(label)}</strong><span>${esc(s.distM===0?'At this point':dist(s.distM,true))}</span>${unknown?'<small>Direction unknown</small>':''}</div></li>`;
+    return `<li>${visual.html}<div><strong>${esc(label)}</strong><span>${esc(s.distM===0?'At this point':dist(s.distM,true))}</span>${unknown?'<small>Direction unknown</small>':''}${s.type==='level_crossing'&&s.gates===true?'<small>Mapped gates · not live</small>':''}</div></li>`;
   }).join('')}</ul>`:`<p class="sign-empty">${esc(message||'No upcoming mapped signs found')}</p>`}${meta&& (signs.length||age)?`<p class="sign-meta">${esc(meta)}</p>`:''}`;
 }

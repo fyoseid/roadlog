@@ -9,8 +9,10 @@ const TYPE_MAP = {
   'end of road': 'end_of_road', 'exit roundabout': 'exit_roundabout',
   rotary: 'roundabout', 'exit rotary': 'exit_roundabout',
 };
+// 'waypoint' = reaching an intermediate stop of a multi-stop route (provider 'arrive' of a non-final leg)
 const STEP_TYPES = new Set(['depart','turn','continue','merge','on_ramp','off_ramp','fork',
-  'roundabout','exit_roundabout','end_of_road','arrive']);
+  'roundabout','exit_roundabout','end_of_road','arrive','waypoint']);
+export const MAX_STOPS = 8;
 const MODIFIERS = new Set(['left','slight left','sharp left','right','slight right','sharp right','straight','uturn']);
 const validPoint = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) &&
   Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180;
@@ -33,8 +35,13 @@ function convertRoute(raw, index) {
   const route = {geometry, coords: geometry, cumM, cum: cumM};
   const steps = [];
   let previousStepSegment = 0, previousStepAtM = 0;
-  for (const leg of raw.legs || []) for (const s of leg.steps || []) {
+  const rawLegs = raw.legs || [], legs = [];
+  rawLegs.forEach((leg, li) => { for (const s of leg.steps || []) {
     const m = s.maneuver || {};
+    const lastLeg = li === rawLegs.length - 1;
+    // A multi-stop route has a depart/arrive pair at every stop. Keep one 'waypoint' step for the
+    // stop and drop the extra depart, so guidance gives a single cue and arrival stays at the end.
+    if (li > 0 && m.type === 'depart') continue;
     const location = Array.isArray(m.location) ? [m.location[1], m.location[0]] : null;
     if (!validPoint(location)) continue;
     // A departure maneuver belongs to the route origin. On a loop or
@@ -42,14 +49,15 @@ function convertRoute(raw, index) {
     // nearest-point matching with a forward tie-break would incorrectly place
     // departure at the end. Anchor it explicitly, then match later maneuvers
     // against the ordered route as usual.
-    const projected = m.type === 'depart'
+    const projected = m.type === 'depart' && li === 0
       ? {segmentIndex: 0, alongM: 0}
       : matchPosition(route, location, {previousSegmentIndex: previousStepSegment, localWindow: 80, preferForward: true});
     previousStepSegment = projected.segmentIndex;
     const atM = Math.max(previousStepAtM, projected.alongM);
     previousStepAtM = atM;
     const rawType = m.type || 'continue', rawModifier = m.modifier || null;
-    const normalizedType = TYPE_MAP[rawType] || rawType.replaceAll(' ', '_');
+    const normalizedType = rawType === 'arrive' && !lastLeg ? 'waypoint' : TYPE_MAP[rawType] || rawType.replaceAll(' ', '_');
+    if (rawType === 'arrive') legs.push({index: li, endAtM: atM, distanceM: Number(leg.distance) || 0, durationS: Number(leg.duration) || 0, stop: location, final: lastLeg});
     steps.push({
       index: steps.length,
       type: STEP_TYPES.has(normalizedType) ? normalizedType : 'continue',
@@ -64,8 +72,11 @@ function convertRoute(raw, index) {
       at: atM, dist: Number(s.distance) || 0, dur: Number(s.duration) || 0,
       mod: rawModifier, exit: m.exit, bearing: m.bearing_after,
       dest: s.destinations || '', said: {},
+      ...(normalizedType === 'waypoint' ? {stopIndex: li} : {}),
     });
-  }
+  } });
+  // the final leg always ends at the route end, whatever the provider's arrive position
+  if (legs.length && legs[legs.length - 1].final) legs[legs.length - 1].endAtM = cumM[cumM.length - 1];
   const b = raw.bounds;
   let south = Infinity, west = Infinity, north = -Infinity, east = -Infinity;
   for (const [lat, lon] of geometry) {
@@ -79,25 +90,33 @@ function convertRoute(raw, index) {
   return {
     id: 'r' + index, provider: 'osrm', trafficAware: false,
     distanceM: raw.distance, durationS: raw.duration, summary,
-    geometry, coords: geometry, cumM, cum: cumM, bounds, steps,
+    geometry, coords: geometry, cumM, cum: cumM, bounds, steps, legs,
     // Temporary legacy aliases.
     distance: raw.distance, duration: raw.duration, lastI: 0,
   };
 }
 
-export async function route({origin, destination, alternatives = true, heading, signal} = {}) {
+// stops: optional intermediate [lat, lon] points, visited in order (at most MAX_STOPS).
+// The public OSRM server returns no alternatives for multi-stop requests, so none are asked for.
+async function routeFrom(kind, {origin, destination, stops = [], alternatives = true, heading, signal} = {}) {
   if (!validPoint(origin) || !validPoint(destination))
     throw new TypeError('origin and destination must be [lat, lon] coordinate pairs');
+  if (!Array.isArray(stops) || stops.length > MAX_STOPS || !stops.every(validPoint))
+    throw new TypeError(`stops must be up to ${MAX_STOPS} [lat, lon] coordinate pairs`);
+  if (stops.length) alternatives = false;
   const maxRoutes = Math.max(1, Math.min(3, Number(NAV.maxAlternatives) || 3));
   // OSRM's integer is the number of alternatives in addition to the primary route.
   const altParam = alternatives ? Math.max(0, maxRoutes - 1) : false;
-  const coords = [origin, destination].map(([lat, lon]) => `${lon},${lat}`).join(';');
+  const coords = [origin, ...stops, destination].map(([lat, lon]) => `${lon},${lat}`).join(';');
   const headingParam = Number.isFinite(heading)
-    ? `&bearings=${encodeURIComponent(`${Math.round(((heading % 360) + 360) % 360)},45;`)}` : '';
-  const url = `${SERVICES.router}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${altParam}${headingParam}`;
+    ? `&bearings=${encodeURIComponent(`${Math.round(((heading % 360) + 360) % 360)},45` + ';'.repeat(stops.length + 1))}` : '';
+  const url = kind === 'mapbox'
+    // Mapbox returns at most 1 alternative; annotations give per-segment congestion for the map and delay
+    ? `${SERVICES.mapbox.directions}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${alternatives ? 'true' : 'false'}&annotations=congestion,duration${headingParam}&access_token=${encodeURIComponent(SERVICES.mapbox.token)}`
+    : `${SERVICES.router}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${altParam}${headingParam}`;
   const controller = new AbortController();
   let timedOut = false;
-  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, SERVICES.timeoutMs || 10000);
+  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, (kind === 'mapbox' ? SERVICES.mapbox?.timeoutMs : SERVICES.timeoutMs) || 10000);
   const onAbort = () => controller.abort();
   if (signal?.aborted) controller.abort();
   else signal?.addEventListener('abort', onAbort, {once: true});
@@ -118,17 +137,56 @@ export async function route({origin, destination, alternatives = true, heading, 
     }
     if (data?.code === 'NoRoute' || data?.code === 'NoSegment')
       throw fail('no_route', data.message || 'No driving route was found');
+    if (response.status === 401 || response.status === 403 || response.status === 429)
+      throw fail(response.status === 429 ? 'rate_limited' : 'unauthorized', data?.message || `Routing service returned HTTP ${response.status}`);
     if (!response.ok)
       throw fail(response.status >= 500 ? 'network' : 'bad_response',
         data?.message || `Routing service returned HTTP ${response.status}`);
     if (data?.code !== 'Ok' || !Array.isArray(data.routes) || !data.routes.length)
       throw fail('bad_response', data?.message || 'Routing service returned no valid routes');
-    const routes = data.routes.slice(0, alternatives ? maxRoutes : 1).map(convertRoute).sort((a,b) => a.durationS - b.durationS || a.distanceM - b.distanceM);
-    return {routes, origin: origin.slice(), destination: destination.slice(), requestedAt: Date.now()};
+    const routes = data.routes.slice(0, alternatives ? maxRoutes : 1).map((r, i) => kind === 'mapbox' ? withTraffic(convertRoute(r, i), r) : convertRoute(r, i)).sort((a,b) => a.durationS - b.durationS || a.distanceM - b.distanceM);
+    for (const r of routes) r.stops = stops.map(p => p.slice());
+    return {routes, provider: kind, trafficAware: kind === 'mapbox', origin: origin.slice(), destination: destination.slice(), stops: stops.map(p => p.slice()), requestedAt: Date.now()};
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
   }
+}
+
+
+// Route with live traffic when a Mapbox token is set; otherwise (or if Mapbox fails for any reason
+// but a cancel or "no road") the OSRM demo server, so navigation never depends on the traffic service.
+export const trafficConfigured = () => typeof SERVICES.mapbox?.token === 'string' && SERVICES.mapbox.token.length > 0;
+export async function route(opts = {}) {
+  if (!trafficConfigured()) return routeFrom('osrm', opts);
+  try { return await routeFrom('mapbox', opts); }
+  catch (e) {
+    if (e instanceof TypeError || e.code === 'aborted' || e.code === 'no_route') throw e;
+    const set = await routeFrom('osrm', opts);
+    set.trafficError = e.code || 'error';
+    return set;
+  }
+}
+
+// Traffic data from a Mapbox route: typical (no-traffic) duration, the delay traffic adds, and
+// congestion runs along the route as [{fromM, toM, level}] with level low|moderate|heavy|severe|unknown.
+const LEVELS = new Set(['low', 'moderate', 'heavy', 'severe', 'unknown']);
+function withTraffic(route, raw) {
+  const typical = Number(raw.duration_typical);
+  route.provider = 'mapbox'; route.trafficAware = true;
+  route.durationTypicalS = Number.isFinite(typical) && typical > 0 ? typical : null;
+  route.trafficDelayS = route.durationTypicalS == null ? null : Math.max(0, route.durationS - route.durationTypicalS);
+  const levels = [];
+  for (const leg of raw.legs || []) for (const c of leg.annotation?.congestion || []) levels.push(LEVELS.has(c) ? c : 'unknown');
+  const segs = [], n = route.cumM.length - 1;
+  // one congestion value per geometry segment; if the counts disagree the data can't be placed: none
+  if (levels.length === n) for (let i = 0; i < n; i++) {
+    const last = segs[segs.length - 1];
+    if (last && last.level === levels[i]) last.toM = route.cumM[i + 1];
+    else segs.push({fromM: route.cumM[i], toM: route.cumM[i + 1], level: levels[i]});
+  }
+  route.traffic = segs;
+  return route;
 }
 
 export const provider = {route};

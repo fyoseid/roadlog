@@ -9,6 +9,9 @@ import {rerouteRoutes} from '../js/routing.js';
 import {sheetAction} from '../js/sheets.js';
 import * as places from '../js/places.js';
 import {parseRoadInfo,parseSpeedLimit,limitAt,createRoadInfo} from '../js/roadinfo.js';
+import {SERVICES as __S} from '../js/config.js';
+// These tests check the no-traffic (OSRM) path; traffic tests set a token themselves.
+__S.mapbox.token = '';
 const coords=[[39,-94],[39.001,-94]];
 const cum=cumulative(coords);
 const route={geometry:coords,coords,cum,cumM:cum,distanceM:cum[1],distance:cum[1],durationS:20,duration:20,steps:[{type:'depart',atM:0,at:0},{type:'arrive',atM:cum[1],at:cum[1]}]};
