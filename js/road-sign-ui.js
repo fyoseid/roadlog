@@ -37,17 +37,18 @@ export function roadSignView({road,tracker,fix,state,demo=false,routeMatches=tru
   let upcoming=reliable && tracker && typeof road.signsNear==='function'
     ? tracker.ahead(state.alongM,mapSigns.filter(s=>s.source!=='route'),{aheadM:600,behindM:0}).filter(s=>knownSign(s)&&Number.isFinite(s.distM)&&s.distM>=0&&s.distM<=600)
     : [];
+  const hasRouteUpcoming=!!(reliable && fromRoute?.some(s=>s.atM>=state.alongM && s.atM<=state.alongM+600));
   if(fromRoute && reliable) {
     for(const s of fromRoute){const d=s.atM-state.alongM; if(d>=0&&d<=600&&!upcoming.some(o=>sameSpot(o,s)))upcoming.push({...s,distM:Math.round(d)});}
     upcoming.sort((a,b)=>a.distM-b.distM);
-    if(['loading','retrying','none','unavailable'].includes(status.state)) status={state:'route',ageMs:null};
+    if(hasRouteUpcoming && ['loading','retrying','none','unavailable'].includes(status.state)) status={state:'route',ageMs:null};
   }
   const limit=reliable ? (Number.isFinite(info?.limit) ? info.limit : limitOn(route,state.alongM)) : null;
-  return {mapSigns,limit,upcoming,status:!reliable?{state:'paused',ageMs:null}:(!tracker&&!fromRoute)?{state:'unavailable',ageMs:null}:status};
+  return {mapSigns,limit,upcoming,status:!reliable?{state:'paused',ageMs:null}:(!tracker&&!hasRouteUpcoming)?{state:'unavailable',ageMs:null}:status};
 }
 export function roadSignPanel(view) {
   const status=view?.status||{}, state=status.state;
-  const message={demo:'Not available in demo',paused:'Waiting for reliable route and GPS',loading:'Loading map data',retrying:'Road data unavailable · retrying',partial:'Partial map coverage',none:'Map data unavailable',unavailable:'Upcoming-sign data unavailable'}[state] || '';
+  const message={demo:'Not available in demo',paused:'Waiting for reliable route and GPS',loading:'Loading map data',retrying:'Road data unavailable · retrying',partial:'Partial map coverage',route:'Route-mapped signs · partial coverage',none:'Map data unavailable',unavailable:'Upcoming-sign data unavailable'}[state] || '';
   const age=Number.isFinite(status.ageMs)&&status.ageMs>=0 ? (status.ageMs<60000?'under 1 min':Math.floor(status.ageMs/60000)+' min') : '';
   const signs=(view?.upcoming||[]).filter(s=>knownSign(s)&&Number.isFinite(s.distM)&&s.distM>=0).sort((a,b)=>a.distM-b.distM).slice(0,3);
   const meta=[message,age?'Local cache '+age+' old':''].filter(Boolean).join(' · ');
