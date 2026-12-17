@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.css">
-<link rel="stylesheet" href="releases/677cf34/css/app.css">
+<link rel="stylesheet" href="releases/8b3b10a/css/app.css">
 <meta name="roadlog-feedback-endpoint" content="">
 </head>
 <body>
@@ -25,7 +25,7 @@
     <button id="closeSearch" class="iconbtn hide" aria-label="Close search menu" title="Close search menu">Done</button>
   </div>
   <div id="results" class="hide" aria-label="Search results"></div>
-  <div id="buildVersion" class="build-version">Build 677cf34 + feedback test</div>
+  <div id="buildVersion" class="build-version">Build 8b3b10a + feedback test</div>
 </div>
 
 <div id="fabs">
@@ -51,6 +51,20 @@
 <div id="road-sign-legend" class="hide">Mapped road signs · not live</div>
 <button class="fab hide" id="recenter" aria-label="Re-center on my car"><svg viewBox="0 0 24 24" fill="#14263d"><path d="M12 2 4.5 20.3l.7.7L12 18l6.8 3 .7-.7z"/></svg></button>
 <button class="fab hide" id="mute" aria-label="Mute voice"></button>
+<button class="fab" id="reportfab" aria-label="Report a hazard or police" title="Report"><svg viewBox="0 0 24 24" fill="#f59e0b" stroke="#b45309" stroke-width="1.5" stroke-linejoin="round"><path d="M12 3 2.5 20h19z"/><path d="M12 9v5M12 16.5v.5" stroke="#14263d" stroke-width="2.2" stroke-linecap="round"/></svg></button>
+<dialog id="reportDialog" aria-labelledby="reportTitle">
+  <h2 id="reportTitle">Report</h2>
+  <p class="report-safety">Passengers, or when stopped. Reports are saved on this phone only for now and shown as unverified.</p>
+  <div class="report-grid"></div>
+  <p class="report-where" role="status"></p>
+  <button type="button" data-report-close>Cancel</button>
+</dialog>
+<dialog id="reportCard" aria-labelledby="reportCardTitle">
+  <h2 id="reportCardTitle"></h2>
+  <p class="report-meta"></p>
+  <div class="report-actions"><button type="button" data-vote="still">Still there</button><button type="button" data-vote="gone">Not there</button></div>
+  <button type="button" data-report-close>Close</button>
+</dialog>
 <div id="simbar" class="hide" aria-label="Demo drive speed"><span>Demo</span><button data-x="1">1×</button><button data-x="4">4×</button><button data-x="12">12×</button><button type="button" id="demoFeedback">Feedback</button></div>
 <section id="navbar" class="hide">
   <div class="r1">
@@ -94,6 +108,6 @@
   <h3>Feedback on this phone</h3>
   <ul></ul>
 </dialog>
-<script type="module" src="releases/677cf34/js/app.js"></script>
+<script type="module" src="releases/8b3b10a/js/app.js"></script>
 </body>
 </html>

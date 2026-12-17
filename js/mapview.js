@@ -134,6 +134,7 @@ export function createMapView(el) {
   const pinIcon = L.divIcon({className: '', html: '<div class="pinm"></div>', iconSize: [28, 28], iconAnchor: [14, 28]});
   const resIcon = (i, on) => L.divIcon({className: '', html: `<div class="resm${on ? ' on' : ''}">${i + 1}</div>`, iconSize: on ? [34, 34] : [26, 26], iconAnchor: on ? [17, 17] : [13, 13]});
 
+  let reportLayer = null;
   return {
     map,
     setMe(ll, accuracy, hdg) {
@@ -142,6 +143,17 @@ export function createMapView(el) {
       if (!me) me = L.marker(ll, {icon, zIndexOffset: 1000, keyboard: false, interactive: false}).addTo(map);
       else { me.setLatLng(ll); if (navMode) me.setIcon(icon); }
       if (!navMode && accuracy) { if (!acc) acc = L.circle(ll, {radius: accuracy, color: '#1f7cf2', weight: 1, fillOpacity: .07, interactive: false}).addTo(map); else acc.setLatLng(ll).setRadius(accuracy); }
+    },
+    // Hazard/police reports (Phase 3D): tap a marker to open its Still there / Not there card.
+    setReports(list, onTap) {
+      if (reportLayer) map.removeLayer(reportLayer);
+      reportLayer = null;
+      if (!list?.length) return;
+      reportLayer = L.layerGroup().addTo(map);
+      for (const r of list) {
+        const m = L.marker([r.lat, r.lon], {zIndexOffset: 300, title: r.title, icon: L.divIcon({className: 'report-pin', html: `<span>${r.icon}</span>`, iconSize: [34, 34], iconAnchor: [17, 17]})}).addTo(reportLayer);
+        m.on('click', () => onTap?.(r.id));
+      }
     },
     setRoadSigns(signs, route = null) {
       if (roadLayer) map.removeLayer(roadLayer);
