@@ -86,7 +86,7 @@ export function stepText(s, destName) {
   switch (s.type) {
     case 'depart': return `Head ${compass(s.bearingAfter || 0)}${road ? ' on ' + road : ''}`;
     case 'arrive': return 'Arrive at ' + (destName || 'your destination') + (side ? `, on the ${side}` : '');
-    case 'waypoint': return `Arrive at stop ${(s.stopIndex ?? 0) + 1}` + (side ? `, on the ${side}` : '');
+    case 'waypoint': return (s.stopName ? `Arrive at ${s.stopName}` : `Arrive at stop ${(s.stopIndex ?? 0) + 1}`) + (side ? `, on the ${side}` : '');
     case 'continue': return (side || m === 'uturn' ? turn : 'Continue') + (road ? (side ? ' onto ' : ' on ') + road : '');
     case 'merge': return 'Merge' + (side ? ' ' + side : '') + onto;
     case 'on_ramp': return 'Take the ramp' + (side ? ' on the ' + side : '') + (road ? ' to ' + road : s.destinations ? ' toward ' + s.destinations : '');
@@ -147,10 +147,21 @@ export function reversePlan({origin, destination, stops = []}) {
 // Round trip / out-and-back: go to the destination (and any stops) and come back to the start.
 // The destination becomes the last stop, so the whole loop is one route that keeps one-way rules.
 // Fails with code 'too_many_stops' when the loop would exceed the provider's stop limit.
+export const MAX_ROUND_TRIP_STOPS = provider.MAX_STOPS - 1;
 export function roundTripPlan({origin, destination, stops = []}) {
   const all = [...stops.map(p => p.slice()), destination.slice()];
   if (all.length > provider.MAX_STOPS) throw Object.assign(new Error(`A round trip can have at most ${provider.MAX_STOPS - 1} stops`), {code: 'too_many_stops'});
   return {origin: origin.slice(), destination: origin.slice(), stops: all, roundTrip: true};
+}
+// Round trips: names the turnaround stop (the last stop) so turn text says "Arrive at <place>" instead of "stop N".
+export function markRoundTrip(set, turnaroundName) {
+  for (const r of set?.routes || []) {
+    r.roundTrip = true;
+    const last = (r.stops?.length ?? 0) - 1;
+    for (const s of r.steps || []) if (s.type === 'waypoint' && s.stopIndex === last && turnaroundName) s.stopName = turnaroundName;
+  }
+  if (set) set.roundTrip = true;
+  return set;
 }
 export async function planRoutes(plan, opts = {}) {
   const set = await routes(plan.origin, plan.destination, {...opts, stops: plan.stops || []});
