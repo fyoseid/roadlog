@@ -90,6 +90,23 @@ $('reportCard').addEventListener('click', e => {
   $('reportCard').close(); drawReports();
 });
 setInterval(drawReports, 60000);
+// Map symbol filters (3A): remembered on this phone.
+const LAYERS_KEY = 'roadlog.mapLayers.v1';
+function loadLayers() { try { return {signs: true, reports: true, ...JSON.parse(localStorage.getItem(LAYERS_KEY) || '{}')}; } catch { return {signs: true, reports: true}; } }
+function applyLayers() {
+  const v = loadLayers();
+  for (const k of ['signs', 'reports']) { mv.setLayerVisible(k, v[k] !== false); const b = $('layersDialog').querySelector(`[data-layer="${k}"]`); if (b) b.setAttribute('aria-pressed', String(v[k] !== false)); }
+}
+$('layersbtn').addEventListener('click', () => { applyLayers(); $('layersDialog').showModal(); });
+$('layersDialog').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.reportClose !== undefined) { $('layersDialog').close(); return; }
+  const k = b.dataset.layer; if (!k) return;
+  const v = loadLayers(); v[k] = !(v[k] !== false);
+  try { localStorage.setItem(LAYERS_KEY, JSON.stringify(v)); } catch {}
+  applyLayers();
+});
+applyLayers();
 setTimeout(drawReports, 0);
 // While driving: one heads-up per report on the route ahead (visual + short voice line).
 function checkReportsAhead(d, st) {

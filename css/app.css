@@ -354,3 +354,5 @@ body.driving #reportfab{left:auto;right:12px;bottom:calc(var(--nav-h) + 128px)}
 .roundtrip-option button{flex:1 1 100%}
 
 .traffic-stale{color:var(--mute);border-left:3px solid #8a97a7;padding-left:8px}#trafficOffer strong{min-width:0;overflow-wrap:break-word}@media(max-width:360px){#trafficOffer{flex-wrap:wrap}#trafficOffer div{margin-left:auto}}
+#layersDialog{box-sizing:border-box;width:min(92vw,24rem);border:0;border-radius:16px;padding:16px;color:var(--ink);background:var(--bg)}#layersDialog::backdrop{background:#11182799}#layersDialog h2{margin:0 0 10px;font-size:20px}
+.layer-toggles button[aria-pressed=true]{background:#2466db;color:#fff;border-color:#2466db}#layersDialog>button{width:100%;min-height:44px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--ink)}
