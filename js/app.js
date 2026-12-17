@@ -1,4 +1,5 @@
 // Roadlog: wires the modules together. Screens: search -> preview -> driving -> report; plus trips.
+import {createGapEstimator} from './nav/gap.js';
 import {createSpeedWatch} from './nav/speeding.js';
 import {NAV} from './config.js';
 import {hav, compass, pointAt} from './geo.js';
@@ -435,6 +436,9 @@ function watchTick(d) {
   d.model = model;
   ui.hud(hudEl, {model, live, demo: d.demo, simX: d.sim?.x || 1, hist: d.hist, destName: dest.name});
   refreshTurns(d,st,model);
+  // GPS gap: keep the countdown and car moving along the route at the last speed, marked approximate (js/nav/gap.js)
+  const gap = (st.gps!=='ok' || Date.now()-(d.latestFix?.t??Date.now())>2500) && d.latestStateRoute===d.route ? d.gapEst?.estimate(Date.now()) : null;
+  if (gap) { if (Number.isFinite(gap.toManeuverM)) hudEl.bdist.textContent = '≈ ' + f.dist(gap.toManeuverM, true); mv.setMe(pointAt(d.route, gap.alongM), null, live.heading); }
   if(st.gps!=='ok'){d.arriveHits=0;updateCompass(null);}
   d.latestState=st;d.latestStateRoute=d.route;updateRoad();updateTraffic(d);
   placeFabs();
@@ -494,6 +498,7 @@ function onDriveFix(fix) {
   const speedMps = st.gps !== 'ok' ? undefined : Number.isFinite(fix.speed) && fix.speed >= 0 && fix.speed<=67 ? fix.speed : Number.isFinite(live.currentMs) ? live.currentMs : undefined;
   const {model} = drive.guide.update(st, {speedMps, destName: dest.name});
   drive.model = model;
+  if (!drive.demo) { drive.gapEst ??= createGapEstimator(); if (reliable) drive.gapEst.note(st, speedMps, now); }
   ui.hud(hudEl, {model, live, demo: drive.demo, simX: drive.sim?.x || 1, hist: drive.hist, destName: dest.name});
   refreshTurns(drive,st,model);
   placeFabs();
@@ -518,7 +523,7 @@ async function reroute(p, heading) {
     if (!ui.sameStops(stops, r.stops ?? [])) {toast('Updated route did not preserve stops. Keeping the current route.');return;}
     if(!ui.sameAvoid(avoid,r.avoidRequested)){toast('Updated route did not preserve avoid choices. Keeping the current route.');return;}
     d.route = r; route = r; routeSet=set; routeSel=0; routeOrigin={ll:p,real:true};
-    d.arriveHits=0;d.nav.setRoute(r); d.guide.reset();mv.drawRoute(r);
+    d.arriveHits=0;d.nav.setRoute(r); d.guide.reset();d.gapEst?.reset();mv.drawRoute(r);
     d.trafficAt=set.requestedAt??Date.now();ui.ensureTrafficMonitor(d, () => drive===d);updateTraffic(d);
     updateRoad(); // clear the old-route signs until a state for the replacement route arrives
     showRouteInfo(set.routes.length===1?'Route updated · 1 route available':`Fastest estimate selected · ${set.routes.length} routes compared`,r);
@@ -588,7 +593,7 @@ $('trafficSwitch').addEventListener('click',()=>{
   const r=choice.offer.route;
   d.monitor.decline(Date.now());clearTrafficOffer(d,true);
   d.route=r;route=r;routeSet=choice.set;routeSel=choice.set.routes.indexOf(r);routeOrigin={ll:choice.from,real:true};
-  d.arriveHits=0;d.nav.setRoute(r);d.guide.reset();mv.drawRoute(r);
+  d.arriveHits=0;d.nav.setRoute(r);d.guide.reset();d.gapEst?.reset();mv.drawRoute(r);
   d.trafficAt=choice.set.requestedAt??Date.now();updateRoad();updateTraffic(d);
   showRouteInfo('Faster route selected',r);voice.say('Route updated');placeFabs();
 });
