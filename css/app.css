@@ -338,3 +338,5 @@ body.driving .map-compass{z-index:650}
 .personal-estimate strong{font-size:14px}.personal-estimate b{font-size:22px;color:var(--teal2)}.personal-estimate small{grid-column:1/-1;color:var(--mute);font-size:12px}
 .planning-options{margin-top:14px;padding-top:8px;border-top:1px solid var(--line)}
 .roundtrip-option button{flex:1 1 100%}
+
+.traffic-stale{color:var(--mute);border-left:3px solid #8a97a7;padding-left:8px}#trafficOffer strong{min-width:0;overflow-wrap:break-word}@media(max-width:360px){#trafficOffer{flex-wrap:wrap}#trafficOffer div{margin-left:auto}}

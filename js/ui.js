@@ -131,7 +131,7 @@ export function personalTripEstimate(prediction) {
 }
 
 // ---- destination preview: current route estimate, then personal history ----
-export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, hist, pattern, demoHere, error, saved, fromM, stops=null, addingStop=false, avoid=null, routeTemplate=null, prediction=null, roundTrip=null}) {
+export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, hist, pattern, demoHere, error, saved, fromM, stops=null, addingStop=false, avoid=null, routeTemplate=null, prediction=null, roundTrip=null, trafficAgeMs=0}) {
   let top;
   if (error) top = `<p class="muted" style="margin-top:12px">${f.esc(error)}</p><div class="btns"><button class="ghost" data-act="retry">Try again</button></div>`;
   else if (!route) top = '<div class="big" style="margin-top:12px"><span class="t num" style="color:#a7b1af">…</span><span class="e">Finding the best route</span></div>';
@@ -139,7 +139,7 @@ export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, 
     <div class="big"><span class="t num">${f.dur(route.duration)}</span><span class="d num">${f.dist(route.distance)}</span><span class="e">Arrive ${f.time(Date.now() + route.duration * 1000)}</span></div>
     ${route.summary ? `<div class="via">via ${f.esc(route.summary)}</div>` : ''}
     ${routeChoiceCards(routes,sel)}
-    ${trafficPreview(route)}${avoidNotice(route)?`<p class="avoid-warning" role="status">${f.esc(avoidNotice(route))}</p>`:''}`;
+    <div id="previewTraffic">${trafficPreview(route,trafficAgeMs)}</div>${avoidNotice(route)?`<p class="avoid-warning" role="status">${f.esc(avoidNotice(route))}</p>`:''}`;
 
   let mem;
   if (!hist) mem = `<div class="block"><h3>Your history here</h3><p class="muted">First time here. Finish this drive and Roadlog will remember it, so next time you can compare.</p>${demoHere ? `<p class="fine">${demoHere} demo drive${demoHere > 1 ? 's' : ''} here, not counted.</p>` : ''}</div>`;
@@ -193,22 +193,64 @@ export function refreshCheckedTraffic(api, route, state, set, stops) {
   const routes=set.routes.filter(r=>r&&sameStops(stops,r.stops??[]));
   return !!routes.length&&api.refreshTraffic(route,state,{...set,routes})===true;
 }
-export function trafficPreview(route) {
+// UI freshness policy: two normal three-minute check intervals. This does not
+// alter the provider/monitor schedule or discard the navigation engine's ETA.
+export const TRAFFIC_MAX_AGE_MS = 6 * 60 * 1000;
+export function trafficDataAge(route,alongM,requestedAt,now=Date.now()) {
+  const stamp=trafficSnapshot(route,alongM)?.at??requestedAt;
+  return Number.isFinite(stamp)&&Number.isFinite(now)&&stamp<=now ? now-stamp : null;
+}
+export const trafficFresh=age=>Number.isFinite(age)&&age>=0&&age<TRAFFIC_MAX_AGE_MS;
+export function trafficAgeLabel(age) {
+  if(!Number.isFinite(age)||age<0)return 'age unknown';
+  return age<60000?'under 1 min old':Math.floor(age/60000)+' min old';
+}
+export function trafficPreview(route,ageMs=0) {
   if(!route?.trafficAware) return '<p class="fine">Estimate without live traffic.</p>';
+  if(!trafficFresh(ageMs))return `<p class="fine traffic-stale">Traffic data ${trafficAgeLabel(ageMs)}. ETA is an older estimate; current delay unavailable.</p>`;
   const typical=Number.isFinite(route.durationTypicalS)?' · Typical '+f.dur(route.durationTypicalS):'';
   const totalMin=previewMinutes(route.duration ?? route.durationS), typicalMin=previewMinutes(route.durationTypicalS);
   const difference=totalMin!==null&&typicalMin!==null?totalMin-typicalMin:null;
   const delay=Number.isFinite(route.trafficDelayS)&&difference!==null
     ?(difference>=0?' · +'+difference+' min traffic':' · '+(-difference)+' min faster than typical'):' · Delay unavailable';
-  return `<p class="fine">Live traffic (Mapbox) estimate${typical}${delay}</p>${trafficLegend(route)}`;
+  return `<p class="fine">Live traffic (Mapbox) estimate${typical}${delay} · ${trafficAgeLabel(ageMs)}</p>${trafficLegend(route)}`;
 }
 export function trafficLegend(route, alongM) {
   return route?.trafficAware&&(trafficSnapshot(route,alongM)?.traffic??route.traffic)?.length?'<div class="traffic-legend" aria-label="Mapped traffic congestion"><span class="traffic-low">Free</span><span class="traffic-moderate">Moderate</span><span class="traffic-heavy">Heavy</span><span class="traffic-severe">Severe</span><span class="traffic-unknown">Unknown</span></div>':'';
 }
 export function trafficDelayText(route, state, data, demo=false, ageMs=0) {
   if(demo||!route?.trafficAware||state?.gps!=='ok'||state?.routeState!=='on_route'||!data?.available) return '';
+  if(!trafficFresh(ageMs))return '';
   const age=Number.isFinite(ageMs)&&ageMs>=60000?' · '+Math.floor(ageMs/60000)+' min old':'';
   return 'Live traffic (Mapbox) · '+(Number.isFinite(data.delayS)?'+'+Math.ceil(Math.max(0,data.delayS)/60)+' min traffic estimate':'Delay unavailable')+age;
+}
+// Express the nearest known heavy/severe segment, not a guessed incident.
+export function trafficAheadText(segments) {
+  if(!Array.isArray(segments))return '';
+  const run=segments.filter(s=>['heavy','severe'].includes(s?.level)&&Number.isFinite(s.fromM)&&Number.isFinite(s.toM)&&s.fromM>=0&&s.toM>s.fromM)
+    .sort((a,b)=>a.fromM-b.fromM)[0];
+  if(!run)return '';
+  return (run.level==='heavy'?'Heavy':'Severe')+' traffic '+(run.fromM<25?'ahead now':'in '+f.dist(run.fromM,true));
+}
+export function drivingTrafficView({route,state,data,demo=false,ageMs=null,ready=false}={}) {
+  if(demo||!route)return {label:'',legend:'',colors:false};
+  if(!route.trafficAware)return {label:'Traffic unavailable · ETA without live traffic',legend:'',colors:false};
+  if(!trafficFresh(ageMs))return {label:'Traffic data '+trafficAgeLabel(ageMs)+' · ETA is an older estimate',legend:'',colors:false};
+  const legend=trafficLegend(route,state?.alongM);
+  if(!ready||!data?.available)return {label:'Traffic position paused · map data '+trafficAgeLabel(ageMs),legend,colors:true};
+  const label=trafficDelayText(route,state,data,false,ageMs);
+  const ahead=trafficAheadText(data.segments);
+  return {label:[label,ahead].filter(Boolean).join(' · '),legend,colors:true};
+}
+export function trafficOfferText(offer,baselineAgeMs=0) {
+  if(offer?.comparedWith!=='fresh'&&!trafficFresh(baselineAgeMs))return '';
+  if(!Number.isFinite(offer?.savingS)||offer.savingS<120||!Number.isFinite(offer.currentS)||offer.currentS<=0||
+    !Number.isFinite(offer.route?.durationS)||offer.route.durationS<0)return '';
+  return `Faster route: saves about ${Math.round(offer.savingS/60)} min${offer.comparedWith==='fresh'?'':' vs previous estimate'} · ${f.dur(offer.currentS)} → ${f.dur(offer.route.durationS)}`;
+}
+export function trafficResponseMatches(set,origin,destination,stops) {
+  return !!set?.trafficAware&&sameStops([origin,destination],[set.origin,set.destination])&&
+    Array.isArray(set.routes)&&set.routes.length>0&&set.routes.every(r=>r.trafficAware&&sameStops(stops,r.stops??[]));
 }
 // ---- driving display ----
 // model: buildInstructionModel() output (js/nav/instruction.js). When guidance isn't reliable
