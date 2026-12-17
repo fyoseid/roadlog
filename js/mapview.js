@@ -135,6 +135,9 @@ export function createMapView(el) {
   const resIcon = (i, on) => L.divIcon({className: '', html: `<div class="resm${on ? ' on' : ''}">${i + 1}</div>`, iconSize: on ? [34, 34] : [26, 26], iconAnchor: on ? [17, 17] : [13, 13]});
 
   let reportLayer = null;
+  // Map symbol filters (3A): the user can hide mapped signs or reports; layers still update while hidden.
+  const shown = {signs: true, reports: true};
+  const place = (layer, key) => { if (!layer) return; if (shown[key]) layer.addTo(map); else map.removeLayer(layer); };
   return {
     map,
     setMe(ll, accuracy, hdg) {
@@ -144,12 +147,14 @@ export function createMapView(el) {
       else { me.setLatLng(ll); if (navMode) me.setIcon(icon); }
       if (!navMode && accuracy) { if (!acc) acc = L.circle(ll, {radius: accuracy, color: '#1f7cf2', weight: 1, fillOpacity: .07, interactive: false}).addTo(map); else acc.setLatLng(ll).setRadius(accuracy); }
     },
+    setLayerVisible(key, on) { if (!(key in shown)) return; shown[key] = !!on; place(key === 'signs' ? roadLayer : reportLayer, key); },
+    layerVisible: key => shown[key],
     // Hazard/police reports (Phase 3D): tap a marker to open its Still there / Not there card.
     setReports(list, onTap) {
       if (reportLayer) map.removeLayer(reportLayer);
       reportLayer = null;
       if (!list?.length) return;
-      reportLayer = L.layerGroup().addTo(map);
+      reportLayer = L.layerGroup(); place(reportLayer, 'reports');
       for (const r of list) {
         const m = L.marker([r.lat, r.lon], {zIndexOffset: 300, title: r.title, icon: L.divIcon({className: 'report-pin', html: `<span>${r.icon}</span>`, iconSize: [34, 34], iconAnchor: [17, 17]})}).addTo(reportLayer);
         m.on('click', () => onTap?.(r.id));
@@ -159,7 +164,7 @@ export function createMapView(el) {
       if (roadLayer) map.removeLayer(roadLayer);
       roadLayer=null;
       if (!signs?.length) return;
-      roadLayer=L.layerGroup().addTo(map);
+      roadLayer=L.layerGroup(); place(roadLayer,'signs');
       for (const sign of signs) {
         const visual=signVisual(sign?.type);
         const point=roadSignMarkerPoint(sign,route);

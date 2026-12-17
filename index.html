@@ -30,6 +30,7 @@
 <div id="fabs">
   <button class="fab" id="savedbtn" aria-label="Save or view places" title="Saved places"><svg viewBox="0 0 24 24" fill="#8b5cf6" stroke="#7144d0" stroke-width="1.5"><path d="M6 4h12v17l-6-4-6 4z"/></svg></button>
   <button class="fab" id="tripsbtn" aria-label="Trips and driving stats" title="Trips"><svg viewBox="0 0 24 24" fill="none" stroke="#14263d" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg></button>
+  <button class="fab" id="layersbtn" aria-label="Choose what the map shows" title="Map symbols"><svg viewBox="0 0 24 24" fill="none" stroke="#14263d" stroke-width="2" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg></button>
   <button class="fab" id="locbtn" aria-label="Show my location" title="My location"><svg viewBox="0 0 24 24" fill="none" stroke="#1f7cf2" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
 </div>
 
@@ -57,6 +58,12 @@
   <div class="report-grid"></div>
   <p class="report-where" role="status"></p>
   <button type="button" data-report-close>Cancel</button>
+</dialog>
+<dialog id="layersDialog" aria-labelledby="layersTitle">
+  <h2 id="layersTitle">Show on map</h2>
+  <div class="report-actions layer-toggles"><button type="button" data-layer="signs" aria-pressed="true">Mapped signs</button><button type="button" data-layer="reports" aria-pressed="true">Reports</button></div>
+  <p class="report-meta">Hidden symbols still give their warnings while you drive.</p>
+  <button type="button" data-report-close>Done</button>
 </dialog>
 <dialog id="reportCard" aria-labelledby="reportCardTitle">
   <h2 id="reportCardTitle"></h2>
