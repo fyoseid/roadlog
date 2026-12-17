@@ -62,3 +62,15 @@ test('railroad crossing has distinct icon and mapped gates only when known',()=>
  assert.match(roadSignPanel({upcoming:[crossing],status:{state:'ready'}}),/Mapped gates · not live/);
  for(const gates of [false,null,undefined]) assert.doesNotMatch(roadSignPanel({upcoming:[{...crossing,gates}],status:{state:'ready'}}),/Mapped gates/);
 });
+
+test('missing or distant route sign annotations do not hide unavailable road-data status',()=>{
+ const unavailable={current:()=>({limit:null,signs:[]}),signsNear:()=>[],status:()=>({state:'retrying',ageMs:null})};
+ const routeSign={id:'route:stop',type:'stop',lat:39.01,lon:-94,atM:1100,direction:'matches',source:'route'};
+ for(const routeSigns of [[],[routeSign]]){
+   const view=roadSignView({road:unavailable,tracker:{ahead:()=>[]},fix,state,route:{routeSigns,speedLimits:[{fromM:0,toM:2000,limit:35}]}});
+   assert.equal(view.limit,35);
+   assert.equal(view.upcoming.length,0);
+   assert.equal(view.status.state,'retrying');
+   assert.match(roadSignPanel(view),/Road data unavailable/);
+ }
+});
