@@ -49,7 +49,7 @@ export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, 
     <div class="big"><span class="t num">${f.dur(route.duration)}</span><span class="d num">${f.dist(route.distance)}</span><span class="e">Arrive ${f.time(Date.now() + route.duration * 1000)}</span></div>
     ${route.summary ? `<div class="via">via ${f.esc(route.summary)}</div>` : ''}
     ${routes.length > 1 ? `<div class="alts" role="radiogroup" aria-label="Routes">${routes.map((r, i) => `<button class="alt${i === sel ? ' on' : ''}" data-route="${i}" role="radio" aria-checked="${i === sel}"><b class="num">${f.dur(r.durationS)}</b><span class="num">${f.dist(r.distanceM)}</span><small>${i === 0 ? 'Fastest · ' : ''}${f.esc(r.summary || 'Route ' + (i + 1))}</small></button>`).join('')}</div>` : ''}
-    ${route.trafficAware ? '' : '<p class="fine" style="margin-top:6px">Estimate without live traffic.</p>'}`;
+    ${trafficPreview(route)}`;
 
   let mem;
   if (!hist) mem = `<div class="block"><h3>Your history here</h3><p class="muted">First time here. Finish this drive and Roadlog will remember it, so next time you can compare.</p>${demoHere ? `<p class="fine">${demoHere} demo drive${demoHere > 1 ? 's' : ''} here, not counted.</p>` : ''}</div>`;
@@ -76,6 +76,17 @@ export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, 
     <button class="iconbtn" data-act="save" aria-label="${saved ? 'Edit saved location' : 'Save and name this place'}" title="${saved?'Edit saved location':'Save location'}">${starIcon(saved)}</button>${closeBtn}</div>${stops===null?'':stopEditor(stops,addingStop)}${top}${btns}${mem}`;
 }
 
+export function trafficPreview(route) {
+  if(!route?.trafficAware) return '<p class="fine">Estimate without live traffic.</p>';
+  const typical=Number.isFinite(route.durationTypicalS)?' · Typical '+f.dur(route.durationTypicalS):'';
+  const delay=Number.isFinite(route.trafficDelayS)?' · +'+Math.ceil(Math.max(0,route.trafficDelayS)/60)+' min traffic':' · Delay unavailable';
+  return `<p class="fine">Live traffic (Mapbox) estimate${typical}${delay}</p>`;
+}
+export function trafficDelayText(route, state, data, demo=false, ageMs=0) {
+  if(demo||!route?.trafficAware||state?.gps!=='ok'||state?.routeState!=='on_route'||!data?.available) return '';
+  const age=Number.isFinite(ageMs)&&ageMs>=60000?' · '+Math.floor(ageMs/60000)+' min old':'';
+  return 'Live traffic (Mapbox) · '+(Number.isFinite(data.delayS)?'+'+Math.ceil(Math.max(0,data.delayS)/60)+' min traffic estimate':'Delay unavailable')+age;
+}
 // ---- driving display ----
 // model: buildInstructionModel() output (js/nav/instruction.js). When guidance isn't reliable
 // (weak/lost GPS, checking or off route) the banner says so instead of showing a live countdown.

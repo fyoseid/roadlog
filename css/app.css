@@ -295,3 +295,7 @@ body.driving .map-compass{z-index:650}
 .stop-editor li div{flex:1;min-width:0}.stop-editor li small{display:block;color:var(--mute);font-size:11px}
 .stop-editor button{min-height:44px;min-width:44px}.stop-editor li button{border-radius:10px;background:var(--soft);color:var(--ink);font-size:20px}.stop-editor button:disabled{opacity:.4}
 .stop-marker{background:#193d80;color:white;border:2px solid white}
+
+#trafficDelay{margin-top:7px;color:var(--mute);font-size:12px}
+#trafficOffer{margin-top:8px;border:1px solid var(--line);border-radius:12px;padding:8px;display:flex;align-items:center;justify-content:space-between;gap:6px}
+#trafficOffer strong{font-size:13px}#trafficOffer div{display:flex;gap:5px}#trafficOffer button{min-height:44px;padding:8px 12px;border-radius:10px;background:var(--soft);color:var(--ink)}#trafficSwitch{background:#193d80!important;color:white!important}

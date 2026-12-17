@@ -102,3 +102,21 @@ test('ordered map stops can be added, moved and removed without mutating input',
  assert.match(stopEditor(a,true),/Cancel map selection/);
  assert.equal(arrowSvg({type:'waypoint'}),arrowSvg({type:'arrive'}));
 });
+
+import {trafficPreview,trafficDelayText} from '../js/ui.js';
+import {trafficParts,trafficGeometry} from '../js/mapview.js';
+test('traffic UI is hidden for OSRM/demo/unreliable GPS and labels estimates only',()=>{
+ const route={trafficAware:true,durationTypicalS:300,trafficDelayS:122}, state={gps:'ok',routeState:'on_route'},data={available:true,delayS:61};
+ assert.match(trafficPreview(route),/Live traffic \(Mapbox\).*Typical.*\+3 min/);
+ assert.doesNotMatch(trafficPreview({...route,trafficAware:false}),/Live traffic \(Mapbox\)/);
+ assert.match(trafficDelayText(route,state,data,false,120000),/\+2 min traffic estimate · 2 min old/);
+ assert.equal(trafficDelayText(route,state,data,true),'');
+ assert.equal(trafficDelayText(route,{...state,gps:'weak'},data),'');
+ assert.equal(trafficDelayText({...route,trafficAware:false},state,data),'');
+});
+test('traffic overlay geometry respects provider run boundaries and neutral unknowns',()=>{
+ const route={trafficAware:true,coords:[[39,-94],[39.001,-94],[39.002,-94]],cum:[0,100,200],traffic:[{fromM:25,toM:175,level:'unknown'},{fromM:0,toM:10,level:'bogus'},{fromM:90,toM:300,level:'heavy'}]};
+ const parts=trafficParts(route);assert.equal(parts.length,2);assert.equal(parts[0].color,parts[1].color);
+ assert.deepEqual(trafficGeometry(route,parts[0],100),[[39.001,-94],[39.00175,-94]]);
+ assert.deepEqual(trafficParts({...route,trafficAware:false}),[]);
+});

@@ -385,8 +385,10 @@ async function startDrive(demo) {
     nav: createNavigator(route, NAV), guide: createSpokenGuidance({voice}), gps: null, gotFix: false, arriveHits: 0, watch: null};
   const owner=drive;
   drive.road=roadInfo.createRoadInfo({onUpdate:()=>{if(drive===owner)updateRoad();}});
-  drive.latestFix=null; drive.latestState=null;
-  mv.setStops([]); mv.drawRoute(route); // only the chosen route while driving
+  drive.latestFix=null; drive.latestState=null; drive.trafficAt=routeSet?.requestedAt??Date.now();
+  // Do not load or query the traffic feature on OSRM or demo drives.
+  if(!demo&&route.trafficAware)import('./nav/traffic.js').then(mod=>{if(drive===owner){owner.trafficApi=mod;owner.monitor=mod.createTrafficMonitor();owner.monitor.checked(Date.now());}}).catch(()=>{});
+  mv.setStops([]); mv.drawRoute(route,!demo); // only the chosen route while driving
   sheet(null); show('results', false);
   document.body.classList.add('driving');
   show('top', false); show('fabs', false); show('banner', true); show('navbar', true); show('mute', true); renderMute();
@@ -416,7 +418,7 @@ function watchTick(d) {
   ui.hud(hudEl, {model, live, demo: d.demo, simX: d.sim?.x || 1, hist: d.hist, destName: dest.name});
   refreshTurns(d,st,model);
   if(st.gps!=='ok'){d.arriveHits=0;updateCompass(null);}
-  d.latestState=st;d.latestStateRoute=d.route;updateRoad();
+  d.latestState=st;d.latestStateRoute=d.route;updateRoad();updateTraffic(d);
   placeFabs();
   setGps(st.gps);                                                  // then "GPS signal lost" can be heard
 }
@@ -454,7 +456,7 @@ function onDriveFix(fix) {
   mv.setMe(displayPoint, null, live.heading);
   if(st.routeState==='on_route') {
     let lo=0,hi=r.cum.length-1;while(hi-lo>1){const mid=(lo+hi)>>1;if(r.cum[mid]<=st.alongM)lo=mid;else hi=mid;}
-    mv.setProgress(r,lo,pointAt(r,st.alongM));
+    mv.setProgress(r,lo,pointAt(r,st.alongM),st.alongM);
   }
   if (follow) {
     const z = live.currentMs > 25 ? 15 : live.currentMs > 14 ? 16 : 17;
@@ -467,6 +469,8 @@ function onDriveFix(fix) {
   drive.arriveHits = st.arrived && nearEnd ? drive.arriveHits + 1 : 0;
   if (drive.arriveHits >= 2) return arrive();
   if (st.reroute) maybeReroute(p, Number.isFinite(fix.heading) ? fix.heading : live.heading);
+  updateTraffic(drive);
+  if(reliable)checkTraffic(drive,p,Number.isFinite(fix.heading)?fix.heading:live.heading);
   // Turn-by-turn: the guidance engine schedules cues; speech.js speaks them now or drops them.
   // adaptive cue distances: the fix's own speed (no smoothing lag), else the trip's filtered speed
   const speedMps = st.gps !== 'ok' ? undefined : Number.isFinite(fix.speed) && fix.speed >= 0 && fix.speed<=67 ? fix.speed : Number.isFinite(live.currentMs) ? live.currentMs : undefined;
@@ -482,6 +486,7 @@ function maybeReroute(p, heading) {
 }
 async function reroute(p, heading) {
   const d = drive, ctl = d.gate.begin(Date.now()); let ok = false;
+  clearTrafficOffer(d,true);
   toast('Finding a new route…', 2000);
   try {
     const stops = rerouteEngine.remainingStops?.(d.route, d.latestState) ?? [];
@@ -494,6 +499,7 @@ async function reroute(p, heading) {
     if (!ui.sameStops(stops, rerouteEngine.remainingStops?.(d.route, d.latestState) ?? []) || !ui.sameStops(stops, r.stops ?? [])) { ok = undefined; return; }
     d.route = r; route = r; routeSet=set; routeSel=0; routeOrigin={ll:p,real:true};
     d.arriveHits=0;d.nav.setRoute(r); d.guide.reset();mv.drawRoute(r);
+    d.trafficAt=set.requestedAt??Date.now();updateTraffic(d);
     updateRoad(); // clear the old-route signs until a state for the replacement route arrives
     $('routeinfo').textContent=set.routes.length===1?'Route updated · 1 route available':`Fastest estimate selected · ${set.routes.length} routes compared`;
     show('routeinfo',true);
@@ -502,7 +508,58 @@ async function reroute(p, heading) {
     if (e.code !== 'aborted' && drive === d) toast('Could not update the route. It will try again.');
   } finally { d.gate.end(ctl, ok); }   // failures make the next try wait longer
 }
+// Traffic offers never take over automatically. Bind a response to the request's
+// drive, route, fresh GPS and exact remaining stops; discard stale answers.
+function trafficReady(d) {
+  return d && drive===d && !d.demo && d.route.trafficAware && d.latestStateRoute===d.route &&
+    d.latestState?.gps==='ok' && d.latestState?.routeState==='on_route' && !d.latestState.arrived &&
+    d.latestFix && Number.isFinite(d.latestFix.t) && Math.abs(Date.now()-d.latestFix.t)<=3000 && !d.gate.busy;
+}
+function clearTrafficOffer(d,abort=false) {
+  if(d){if(abort)d.trafficCtl?.abort();d.trafficOffer=null;}
+  show('trafficOffer',false);
+}
+function validOffer(d, offer) {
+  return !!offer && trafficReady(d) && d.route===offer.original && Date.now()-offer.at<=30000 &&
+    hav(offer.from,[d.latestFix.lat,d.latestFix.lon])<=75 &&
+    ui.sameStops(offer.stops,rerouteEngine.remainingStops?.(d.route,d.latestState)??[]);
+}
+function updateTraffic(d) {
+  const ready=trafficReady(d);
+  const data=ready&&d.trafficApi?d.trafficApi.trafficAhead(d.route,d.latestState):null;
+  const label=ui.trafficDelayText(d?.route,d?.latestState,data,d?.demo,Date.now()-(d?.trafficAt??Date.now()));
+  $('trafficDelay').textContent=label;show('trafficDelay',!!label);
+  if(d?.trafficOffer&&!validOffer(d,d.trafficOffer)){d.monitor?.decline(Date.now());clearTrafficOffer(d);}
+  if(!ready&&d?.trafficCtl)d.trafficCtl.abort();
+}
+async function checkTraffic(d,p,heading) {
+  if(!trafficReady(d)||!d.monitor||d.trafficCtl||d.trafficOffer||!d.monitor.due(Date.now(),d.latestState,d.route))return;
+  const ctl=d.trafficCtl=new AbortController(), original=d.route, stops=rerouteEngine.remainingStops?.(original,d.latestState)??[];
+  d.monitor.checked(Date.now());
+  try{
+    const set=await routing.routes(p,[dest.lat,dest.lon],{alternatives:true,heading,stops,signal:ctl.signal,tries:1});
+    const context={original,from:p,stops,at:Date.now()};
+    if(ctl.signal.aborted||!validOffer(d,context))return;
+    const offer=d.monitor.evaluate(original,d.latestState,set);
+    if(!offer?.route?.trafficAware||!ui.sameStops(stops,offer.route.stops??[]))return;
+    d.trafficOffer={...context,offer,set};
+    $('trafficOfferText').textContent='Faster route: saves about '+Math.round(offer.savingS/60)+' min';
+    show('trafficOffer',true);placeFabs();
+  }catch{}finally{if(d.trafficCtl===ctl)d.trafficCtl=null;}
+}
+$('trafficKeep').addEventListener('click',()=>{if(drive){drive.monitor?.decline(Date.now());clearTrafficOffer(drive);placeFabs();}});
+$('trafficSwitch').addEventListener('click',()=>{
+  const d=drive, choice=d?.trafficOffer;
+  if(!validOffer(d,choice)){clearTrafficOffer(d);return;}
+  const r=choice.offer.route;
+  d.monitor.decline(Date.now());clearTrafficOffer(d,true);
+  d.route=r;route=r;routeSet=choice.set;routeSel=choice.set.routes.indexOf(r);routeOrigin={ll:choice.from,real:true};
+  d.arriveHits=0;d.nav.setRoute(r);d.guide.reset();mv.drawRoute(r);
+  d.trafficAt=choice.set.requestedAt??Date.now();updateRoad();updateTraffic(d);
+  $('routeinfo').textContent='Faster route selected';show('routeinfo',true);voice.say('Route updated');placeFabs();
+});
 function endUi() {
+  clearTrafficOffer(drive,true); show('trafficDelay',false);
   setTurnsOpen(false);
   if (drive?.sim) drive.sim.stop();
   if (drive?.watch) clearInterval(drive.watch);
