@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {route as providerRoute, trafficConfigured} from '../js/nav/provider.js';
 import {trafficAhead, createTrafficMonitor, refreshTraffic} from '../js/nav/traffic.js';
+import {createNavigator} from '../js/nav/progress.js';
 import {SERVICES} from '../js/config.js';
 // These tests check the no-traffic (OSRM) path; traffic tests set a token themselves.
 SERVICES.mapbox.token = '';
@@ -117,4 +118,16 @@ test('a check that finds the same way refreshes delay and colours ahead; a diffe
 });
 test('Mapbox gets a shorter timeout than the free router, so a slow outage falls back sooner', () => {
   assert.ok(SERVICES.mapbox.timeoutMs > 0 && SERVICES.mapbox.timeoutMs < SERVICES.timeoutMs);
+});
+test('after a refresh the arrival estimate uses the fresh traffic time', () => {
+  const pts = [[39, -94], [39 + 1000 * M, -94], [39 + 2000 * M, -94]];
+  const r = {geometry: pts, distanceM: 2000, durationS: 200, trafficAware: true, steps: [{type: 'depart', atM: 0, location: pts[0]}, {type: 'arrive', atM: 2000, location: pts[2]}]};
+  const nav = createNavigator(r); const t0 = Date.now();
+  const fix = (m, t) => nav.update({lat: 39 + m * M, lon: -94, acc: 5, speed: 15, t}, t);
+  fix(0, t0); const a = fix(500, t0 + 30000);
+  assert.ok(Math.abs(a.remainingS - 150) < 15, 'before: provider time ' + a.remainingS);
+  r.liveTraffic = {at: t0 + 30000, alongM: a.alongM, remainingS: 600, delayS: 450, traffic: []};
+  const b = fix(1000, t0 + 60000);
+  assert.ok(Math.abs(b.remainingS - 400) < 20, 'after: fresh time scaled ' + b.remainingS);
+  nav.setRoute({...r, liveTraffic: undefined});   // a new route starts from its own time again
 });
