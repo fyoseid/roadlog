@@ -70,3 +70,26 @@ export function lifetime(trips, now = Date.now()) {
     groups,
   };
 }
+
+// How long this trip usually takes *you*, from your own real trips to the same destination.
+// Prefers trips at the same part of the day and day type; falls back to all trips there.
+// Returns null with fewer than STATS.minTripsForPattern trips. Uses the median (robust to one bad trip)
+// and the middle half of your trips as the range. confidence: low (3-4 trips), medium (5-9), high (10+).
+// vsRouteS: how much longer (+) or shorter (-) you usually take than the route's own estimate.
+export function predictTrip(trips, lat, lon, when = new Date(), routeS = null) {
+  const all = trips.filter(t => near(t, lat, lon) && Number.isFinite(tripDuration(t)) && tripDuration(t) > 0);
+  const part = daypart(when.getHours()), wk = isWeekend(when.getDay());
+  const sameTime = all.filter(t => t.departHour != null && daypart(t.departHour) === part && isWeekend(t.departDow) === wk);
+  const min = STATS.minTripsForPattern;
+  const use = sameTime.length >= min ? sameTime : all;
+  if (use.length < min) return null;
+  const d = use.map(tripDuration).sort((a, b) => a - b);
+  const q = p => { const i = (d.length - 1) * p, lo = Math.floor(i), hi = Math.ceil(i); return d[lo] + (d[hi] - d[lo]) * (i - lo); };
+  const medianS = q(0.5);
+  return {
+    n: use.length, scope: use === sameTime ? 'same_time' : 'all', part, weekend: wk,
+    medianS: Math.round(medianS), lowS: Math.round(q(0.25)), highS: Math.round(q(0.75)),
+    confidence: use.length >= 10 ? 'high' : use.length >= 5 ? 'medium' : 'low',
+    vsRouteS: Number.isFinite(routeS) ? Math.round(medianS - routeS) : null,
+  };
+}
