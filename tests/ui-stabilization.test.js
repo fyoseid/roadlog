@@ -305,3 +305,33 @@ test('saved route avoidance is independent of the general preference and legacy 
   assert.match(preview({dest,stops:[],avoid:places.templateAvoid(saved,readAvoid()),routeTemplate:saved}),/data-avoid="toll" aria-pressed="true"/);
  }finally{globalThis.localStorage=old;}
 });
+
+
+import {renderSpeedLimit} from '../js/ui.js';
+test('mapped speed sign has a non-color warning and resets its accessible description on end or unknown data',()=>{
+ const mock=()=>{const classes=new Set(),attrs=new Map();return {classes,attrs,textContent:'',classList:{toggle:(name,on)=>on?classes.add(name):classes.delete(name)},setAttribute:(name,v)=>attrs.set(name,v)};};
+ const sign=mock(),value=mock(),warning=mock(),el={sign,value,warning};
+ renderSpeedLimit(el,35,false);
+ assert.equal(value.textContent,'35');
+ assert.equal(sign.attrs.get('aria-label'),'Mapped speed limit: 35 mph');
+ assert.equal(warning.classes.has('hide'),true);
+ renderSpeedLimit(el,35,true);
+ assert.equal(sign.classes.has('over'),true);
+ assert.equal(warning.classes.has('hide'),false);
+ assert.equal(sign.attrs.get('aria-label'),'Over the mapped speed limit: 35 mph');
+ renderSpeedLimit(el,35,false);
+ assert.equal(sign.classes.has('over'),false);
+ assert.equal(warning.classes.has('hide'),true);
+ renderSpeedLimit(el,35,true);
+ renderSpeedLimit(el,null,true); // unknown data must suppress even a stale warning
+ assert.equal(value.textContent,'–');
+ assert.equal(sign.classes.has('over'),false);
+ assert.equal(warning.classes.has('hide'),true);
+ assert.equal(sign.attrs.get('aria-label'),'Mapped speed limit unavailable');
+ renderSpeedLimit(el,45,true);
+ renderSpeedLimit(el); // endUi call: clear visual and accessible state
+ assert.equal(value.textContent,'–');
+ assert.equal(sign.classes.has('over'),false);
+ assert.equal(warning.classes.has('hide'),true);
+ assert.equal(sign.attrs.get('aria-label'),'Mapped speed limit unavailable');
+});

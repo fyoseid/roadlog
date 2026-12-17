@@ -604,7 +604,7 @@ function endUi() {
   if (drive?.watch) clearInterval(drive.watch);
   drive?.gate?.cancel();
   drive?.guide?.reset();
-  drive?.road?.reset(); signsKey=''; signPanelHtml=''; $('roadSignPanel').innerHTML=''; mv.setRoadSigns([]); show('road-sign-legend',false); show('routeinfo',false); $('limitval').textContent='–'; $('limit').classList.remove('over');                           // silence and forget any pending cue
+  drive?.road?.reset(); signsKey=''; signPanelHtml=''; $('roadSignPanel').innerHTML=''; mv.setRoadSigns([]); show('road-sign-legend',false); show('routeinfo',false); ui.renderSpeedLimit({sign:$('limit'),value:$('limitval'),warning:$('limitover')});                           // silence and forget any pending cue
   show('gpsnote', false);
   try { wakeLock?.release(); } catch (e) {} wakeLock = null;
   for (const id of ['banner', 'navbar', 'mute', 'recenter', 'simbar']) show(id, false);
@@ -668,11 +668,10 @@ function updateRoad() {
   }
   const info=roadSignView({road:drive.road,tracker:drive.signTracker,fix:drive.latestFix,state:drive.latestState,
     demo:drive.demo,routeMatches:drive.latestStateRoute===drive.route,route:drive.route});
-  $('limitval').textContent=info.limit??'–';
   // red limit sign when clearly over a known limit for a few seconds (js/nav/speeding.js)
   drive.speedWatch??=createSpeedWatch();
   const sw=drive.speedWatch.update({speedMs:drive.latestFix?.speed,limitMph:info.limit,gpsOk:drive.latestState?.gps==='ok',t:drive.latestFix?.t??Date.now()});
-  $('limit').classList.toggle('over',sw.over); $('limit').setAttribute('aria-label',sw.over?'Over the mapped speed limit':'Mapped speed limit');
+  ui.renderSpeedLimit({sign:$('limit'),value:$('limitval'),warning:$('limitover')},info.limit,sw.over);
   const key=info.mapSigns.map(s=>[s.type,s.id,s.lat,s.lon,s.gates].join(':')).sort().join(',');
   if(key!==signsKey){mv.setRoadSigns(info.mapSigns);signsKey=key;}
   show('road-sign-legend',info.mapSigns.length>0);

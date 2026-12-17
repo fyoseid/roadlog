@@ -17,6 +17,18 @@ export function placeAddress(p) {
 export const sameStops = (a,b) => Array.isArray(a) && Array.isArray(b) && a.length===b.length && a.every((p,i)=>Array.isArray(p)&&Array.isArray(b[i])&&p.length===2&&p[0]===b[i][0]&&p[1]===b[i][1]);
 const demoChip = '<span class="chip">Demo drive</span>';
 
+// Keep the mapped value, visible warning and accessible description in sync.
+export function renderSpeedLimit({sign,value,warning}, limit=null, over=false) {
+  const known = Number.isFinite(limit) && limit > 0;
+  const active = known && over === true;
+  value.textContent = known ? String(limit) : '–';
+  sign.classList.toggle('over', active);
+  warning.classList.toggle('hide', !active);
+  sign.setAttribute('aria-label', known
+    ? (active ? 'Over the mapped speed limit: ' : 'Mapped speed limit: ') + limit + ' mph'
+    : 'Mapped speed limit unavailable');
+}
+
 // ---- turn arrows ----
 const ANG = {'sharp_left': -135, 'left': -90, 'slight_left': -40, 'straight': 0, 'slight_right': 40, 'right': 90, 'sharp_right': 135};
 // Lane arrows for the next maneuver: lanes that work for the route are bright, the others dim.
