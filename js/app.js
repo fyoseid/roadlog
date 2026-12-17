@@ -346,11 +346,12 @@ async function chooseDest(d, keepStops=false) {
 function selectRoute(i, fit) {
   routeError = null; routeSel = i; route = routeSet.routes[i];
   mv.drawRoutes(routeSet.routes, i, k => {if(!addingStop)selectRoute(k, false);});
+  mv.setRoadSigns(route.routeSigns||[]); signsKey=''; // lights and signs along the chosen route (Mapbox)
   renderPreview();
   if (fit) mv.fit($('preview').offsetHeight);
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&addingStop){addingStop=false;if(dest&&sheetOpen==='preview')renderPreview();}});
-function clearRoute() { plannedStops=[];addingStop=false;mv.setStops([]); routeError = null; addressReq?.abort(); routeReq?.abort(); route = null; routeSet = null; dest = null; routeOrigin = null; mv.drawRoute(null); mv.setDest(null); sheet(null); }
+function clearRoute() { plannedStops=[];addingStop=false;mv.setStops([]); routeError = null; addressReq?.abort(); routeReq?.abort(); route = null; routeSet = null; dest = null; routeOrigin = null; mv.drawRoute(null); mv.setRoadSigns([]); mv.setDest(null); sheet(null); }
 $('preview').addEventListener('click', e => {
   const button=e.target.closest('[data-act]');
   const a = button?.dataset.act;
@@ -637,7 +638,7 @@ function updateRoad() {
     drive.signTracker=roadInfo.createSignTracker?.(drive.route) ?? null;
   }
   const info=roadSignView({road:drive.road,tracker:drive.signTracker,fix:drive.latestFix,state:drive.latestState,
-    demo:drive.demo,routeMatches:drive.latestStateRoute===drive.route});
+    demo:drive.demo,routeMatches:drive.latestStateRoute===drive.route,route:drive.route});
   $('limitval').textContent=info.limit??'–';
   const key=info.mapSigns.map(s=>[s.type,s.id,s.lat,s.lon,s.gates].join(':')).sort().join(',');
   if(key!==signsKey){mv.setRoadSigns(info.mapSigns);signsKey=key;}
