@@ -2,6 +2,8 @@
 import {SERVICES} from './config.js';
 import {roadlogStyle} from './mapstyle.js';
 import {signVisual} from './road-sign-ui.js';
+import {pointAt} from './geo.js';
+import {trafficSnapshot} from './ui.js';
 
 const ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · <a href="https://project-osrm.org">OSRM</a> · <a href="https://photon.komoot.io">Photon</a>';
 const VECTOR_ATTR = '<a href="https://openfreemap.org">OpenFreeMap</a> · <a href="https://www.openmaptiles.org/">OpenMapTiles</a> · ' + ATTR;
@@ -59,6 +61,26 @@ export function startVectorBasemap({loadStyle, mount, remove, onReady, onFallbac
   return {fail};
 }
 
+// Use the provider's distance runs, not guessed congestion from GPS speed.
+const TRAFFIC_COLORS={low:'#16884b',moderate:'#e4a11b',heavy:'#d94e34',severe:'#8e264d',unknown:'#8a97a7'};
+export function trafficParts(route, alongM) {
+  const live=trafficSnapshot(route,alongM), runs=live?.traffic??route?.traffic;
+  if(!route?.trafficAware||!Array.isArray(runs)||!Array.isArray(route.cum)||!Array.isArray(route.coords)||route.cum.length<2||route.cum.length!==route.coords.length)return [];
+  const total=route.cum.at(-1);
+  return runs.filter(s=>s&&Number.isFinite(s.toM)).map(s=>live?{...s,toM:Math.min(s.toM,total)}:s).filter(s=>Number.isFinite(s.fromM)&&Number.isFinite(s.toM)&&s.fromM>=0&&s.toM<=total&&s.toM>s.fromM).map(s=>{
+    const level=Object.hasOwn(TRAFFIC_COLORS,s.level)?s.level:'unknown';
+    return {...s,level,color:TRAFFIC_COLORS[level]};
+  });
+}
+export function trafficGeometry(route, part, fromM=part.fromM) {
+  const start=Math.max(part.fromM,fromM);
+  if(start>=part.toM)return [];
+  let lo=0,hi=route.cum.length;
+  while(lo<hi){const mid=(lo+hi)>>1;if(route.cum[mid]<=start)lo=mid+1;else hi=mid;}
+  const points=[pointAt(route,start)];
+  for(let i=lo;i<route.cum.length&&route.cum[i]<part.toM;i++) points.push(route.coords[i]);
+  points.push(pointAt(route,part.toM));return points;
+}
 export function createMapView(el) {
   const container = typeof el === 'string' ? document.getElementById(el) : el;
   const map = L.map(container, {zoomControl: false}).setView([39.5, -98.35], 4);
@@ -82,7 +104,11 @@ export function createMapView(el) {
       onFallback: () => { base = 'raster'; showRaster(); },
     });
   }
-  let resultsLayer = null, resultMarkers = [], altLines = [], roadLayer = null;
+  let resultsLayer = null, resultMarkers = [], altLines = [], roadLayer = null, stopsLayer = null;
+  let trafficLayers=[], trafficEnabled=false, trafficSource=null;
+  const clearTraffic=()=>{for(const x of trafficLayers)map.removeLayer(x.line);trafficLayers=[];};
+  const drawTraffic=(route,enabled=true,alongM)=>{clearTraffic();trafficEnabled=enabled;trafficSource=trafficSnapshot(route,alongM);if(!enabled)return;
+    trafficLayers=trafficParts(route,alongM).filter(part=>!Number.isFinite(alongM)||part.toM>alongM).map(part=>({part,line:L.polyline(trafficGeometry(route,part,Number.isFinite(alongM)?alongM:part.fromM),{color:part.color,weight:6.5,opacity:1,interactive:false,lineJoin:'round'}).addTo(map)}));};
   let me = null, acc = null, dest = null, routeCase = null, routeLine = null, doneLine = null, heading = 0, navMode = false;
 
   const dotIcon = L.divIcon({className: '', html: '<div class="dot"></div>', iconSize: [20, 20], iconAnchor: [10, 10]});
@@ -107,14 +133,20 @@ export function createMapView(el) {
       for (const sign of signs) {
         const visual=signVisual(sign.type);
         if(!visual || !Number.isFinite(sign.lat)||!Number.isFinite(sign.lon)) continue;
-        L.marker([sign.lat,sign.lon],{interactive:false,keyboard:false,title:'Mapped '+visual.label.toLowerCase()+' (not live)',icon:L.divIcon({className:'road-symbol',html:visual.html,iconSize:[28,28],iconAnchor:[14,14]})}).addTo(roadLayer);
+        L.marker([sign.lat,sign.lon],{interactive:false,keyboard:false,title:'Mapped '+visual.label.toLowerCase()+(sign.type==='level_crossing'&&sign.gates===true?' · mapped gates':'')+' (not live)',icon:L.divIcon({className:'road-symbol',html:visual.html,iconSize:[28,28],iconAnchor:[14,14]})}).addTo(roadLayer);
       }
     },
     clearMe() { if (me) map.removeLayer(me); if (acc) map.removeLayer(acc); me = acc = null; },
     setNavMode(on) { navMode = on; if (acc && on) { map.removeLayer(acc); acc = null; } if (me) me.setIcon(on ? carIcon() : dotIcon); },
     setDest(d) { if (dest) map.removeLayer(dest); dest = d ? L.marker([d.lat, d.lon], {icon: pinIcon, keyboard: false, interactive: false}).addTo(map) : null; },
+    setStops(stops) {
+      if(stopsLayer)map.removeLayer(stopsLayer);
+      stopsLayer=L.layerGroup().addTo(map);
+      stops.forEach((p,i)=>L.marker(p,{interactive:false,keyboard:false,title:'Stop '+(i+1),icon:L.divIcon({className:'',html:`<div class="resm stop-marker">${i+1}</div>`,iconSize:[26,26],iconAnchor:[13,13]})}).addTo(stopsLayer));
+    },
     // several routes: alternatives grey and tappable, the chosen one in teal on top
     drawRoutes(routes, sel, onPick) {
+      clearTraffic();
       for (const l of [routeCase, routeLine, doneLine, ...altLines]) if (l) map.removeLayer(l);
       routeCase = routeLine = doneLine = null; altLines = [];
       routes.forEach((r, i) => {
@@ -126,22 +158,28 @@ export function createMapView(el) {
       });
       const r = routes[sel];
       routeCase = L.polyline(r.geometry, {color: '#193d80', weight: 11, opacity: .95, lineJoin: 'round'}).addTo(map);
-      routeLine = L.polyline(r.geometry, {color: '#3677f5', weight: 6.5, opacity: 1, lineJoin: 'round'}).addTo(map);
+      routeLine = L.polyline(r.geometry, {color: r.trafficAware?'#8a97a7':'#3677f5', weight: 6.5, opacity: 1, lineJoin: 'round'}).addTo(map);
+      drawTraffic(r);
     },
-    drawRoute(route) {
+    drawRoute(route, traffic=true) {
+      clearTraffic();
       for (const l of altLines) map.removeLayer(l); altLines = [];
       for (const l of [routeCase, routeLine, doneLine]) if (l) map.removeLayer(l);
       routeCase = routeLine = doneLine = null;
       if (!route) return;
       routeCase = L.polyline(route.coords, {color: '#193d80', weight: 11, opacity: .95, lineJoin: 'round'}).addTo(map);
-      routeLine = L.polyline(route.coords, {color: '#3677f5', weight: 6.5, opacity: 1, lineJoin: 'round'}).addTo(map);
+      routeLine = L.polyline(route.coords, {color: traffic&&route.trafficAware?'#8a97a7':'#3677f5', weight: 6.5, opacity: 1, lineJoin: 'round'}).addTo(map);
+      drawTraffic(route,traffic);
     },
+    refreshTraffic(route,alongM) { if(trafficEnabled)drawTraffic(route,true,alongM); },
     // grey out the part already driven
-    setProgress(route, i, p) {
+    setProgress(route, i, p, alongM) {
       if (!route) return;
       const done = route.coords.slice(0, i + 1).concat([p]);
       const left = [p].concat(route.coords.slice(i + 1));
       routeCase.setLatLngs(left); routeLine.setLatLngs(left);
+      if(trafficEnabled&&trafficSnapshot(route,alongM)!==trafficSource)drawTraffic(route,true,alongM);
+      if(Number.isFinite(alongM)) for(const x of trafficLayers){if(x.part.toM<=alongM){if(map.hasLayer(x.line))map.removeLayer(x.line);}else if(x.part.fromM<=alongM)x.line.setLatLngs(trafficGeometry(route,x.part,alongM));}
       if (!doneLine) doneLine = L.polyline(done, {color: '#a4b3c8', weight: 6, opacity: .8}).addTo(map); else doneLine.setLatLngs(done);
     },
     get base() { return base; },

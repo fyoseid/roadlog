@@ -55,3 +55,10 @@ test('integration with Claude sign tracker when available',async t=>{
  assert.deepEqual(view.upcoming.map(g=>g.type),['give_way','stop']);
  assert.doesNotMatch(roadSignPanel(view),/Traffic light/);
 });
+
+test('railroad crossing has distinct icon and mapped gates only when known',()=>{
+ const crossing={id:9,lat:39.001,lon:-94,type:'level_crossing',distM:90,direction:'matches',gates:true};
+ assert.match(signVisual(crossing.type).html,/road-crossing/);
+ assert.match(roadSignPanel({upcoming:[crossing],status:{state:'ready'}}),/Mapped gates · not live/);
+ for(const gates of [false,null,undefined]) assert.doesNotMatch(roadSignPanel({upcoming:[{...crossing,gates}],status:{state:'ready'}}),/Mapped gates/);
+});

@@ -12,21 +12,36 @@ export function placeAddress(p) {
   return Number.isFinite(p?.lat) && Number.isFinite(p?.lon) ?
     `Address unavailable · ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` : 'Address unavailable';
 }
+export const sameStops = (a,b) => Array.isArray(a) && Array.isArray(b) && a.length===b.length && a.every((p,i)=>Array.isArray(p)&&Array.isArray(b[i])&&p.length===2&&p[0]===b[i][0]&&p[1]===b[i][1]);
 const demoChip = '<span class="chip">Demo drive</span>';
 
 // ---- turn arrows ----
 const ANG = {'sharp_left': -135, 'left': -90, 'slight_left': -40, 'straight': 0, 'slight_right': 40, 'right': 90, 'sharp_right': 135};
 export function arrowSvg(s) {
   const st = 'stroke="#fff" stroke-width="4.5" fill="none" stroke-linecap="round" stroke-linejoin="round"';
-  if (!s || s.type === 'arrive') return `<circle cx="24" cy="19" r="9" ${st}/><path d="M24 28v14" ${st}/>`;
+  if (!s || s.type === 'arrive' || s.type === 'waypoint') return `<circle cx="24" cy="19" r="9" ${st}/><path d="M24 28v14" ${st}/>`;
   if (s.modifier === 'uturn') return `<path d="M30 42V18a8 8 0 0 0-16 0v10" ${st}/><path d="M8 23l6 6 6-6" ${st}/>`;
   if (s.type === 'roundabout' || s.type === 'exit_roundabout') return `<circle cx="24" cy="22" r="8" ${st}/><path d="M24 44V30M30 16l7-7M31 9h6v6" ${st}/>`;
   const a = s.type === 'depart' ? 0 : (ANG[s.modifier] ?? 0);
   return `<g transform="rotate(${a} 24 26)"><path d="M24 43V10M13 21 24 10l11 11" ${st}/></g>`;
 }
 
+// Planned stops are coordinates chosen on the map, not inferred addresses.
+export function editStops(stops, action, index, point) {
+  const next=stops.map(p=>p.slice());
+  if(action==='add' && next.length<8 && Array.isArray(point) && point.length===2 && Number.isFinite(point[0]) && Number.isFinite(point[1]) && Math.abs(point[0])<=90 && Math.abs(point[1])<=180) next.push(point.slice());
+  if(Number.isInteger(index)&&index>=0&&index<next.length){
+    if(action==='remove') next.splice(index,1);
+    const other=index+(action==='up'?-1:action==='down'?1:0);
+    if(other!==index&&other>=0&&other<next.length) [next[index],next[other]]=[next[other],next[index]];
+  }
+  return next;
+}
+export function stopEditor(stops, adding=false) {
+  return `<div class="stop-editor"><h3>Stops (${stops.length}/8)</h3>${stops.length?`<ol>${stops.map((p,i)=>`<li><div><b>Stop ${i+1}</b><small>${p[0].toFixed(5)}, ${p[1].toFixed(5)}</small></div><button data-act="stop-up" data-index="${i}" aria-label="Move stop ${i+1} up" ${i===0?'disabled':''}>↑</button><button data-act="stop-down" data-index="${i}" aria-label="Move stop ${i+1} down" ${i===stops.length-1?'disabled':''}>↓</button><button data-act="stop-remove" data-index="${i}" aria-label="Remove stop ${i+1}">×</button></li>`).join('')}</ol>`:''}<button class="ghost" data-act="${adding?'stop-cancel':'stop-add'}" ${!adding&&stops.length>=8?'disabled':''}>${adding?'Cancel map selection':'+ Add stop on map'}</button>${adding?'<p class="fine">Tap the map to add a stop.</p>':''}</div>`;
+}
 // ---- destination preview: current route estimate, then personal history ----
-export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, hist, pattern, demoHere, error, saved, fromM}) {
+export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, hist, pattern, demoHere, error, saved, fromM, stops=null, addingStop=false}) {
   let top;
   if (error) top = `<p class="muted" style="margin-top:12px">${f.esc(error)}</p><div class="btns"><button class="ghost" data-act="retry">Try again</button></div>`;
   else if (!route) top = '<div class="big" style="margin-top:12px"><span class="t num" style="color:#a7b1af">…</span><span class="e">Finding the best route</span></div>';
@@ -34,7 +49,7 @@ export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, 
     <div class="big"><span class="t num">${f.dur(route.duration)}</span><span class="d num">${f.dist(route.distance)}</span><span class="e">Arrive ${f.time(Date.now() + route.duration * 1000)}</span></div>
     ${route.summary ? `<div class="via">via ${f.esc(route.summary)}</div>` : ''}
     ${routes.length > 1 ? `<div class="alts" role="radiogroup" aria-label="Routes">${routes.map((r, i) => `<button class="alt${i === sel ? ' on' : ''}" data-route="${i}" role="radio" aria-checked="${i === sel}"><b class="num">${f.dur(r.durationS)}</b><span class="num">${f.dist(r.distanceM)}</span><small>${i === 0 ? 'Fastest · ' : ''}${f.esc(r.summary || 'Route ' + (i + 1))}</small></button>`).join('')}</div>` : ''}
-    ${route.trafficAware ? '' : '<p class="fine" style="margin-top:6px">Estimate without live traffic.</p>'}`;
+    ${trafficPreview(route)}`;
 
   let mem;
   if (!hist) mem = `<div class="block"><h3>Your history here</h3><p class="muted">First time here. Finish this drive and Roadlog will remember it, so next time you can compare.</p>${demoHere ? `<p class="fine">${demoHere} demo drive${demoHere > 1 ? 's' : ''} here, not counted.</p>` : ''}</div>`;
@@ -53,14 +68,58 @@ export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, 
       </div>${cmp}${pat}${demoHere ? `<p class="fine">Plus ${demoHere} demo drive${demoHere > 1 ? 's' : ''}, not counted.</p>` : ''}</div>`;
   }
 
-  const btns = route ? `<div class="btns">${startReal ? '<button class="primary" data-act="start"><svg width="20" height="20" viewBox="0 0 24 24" fill="#fff"><path d="M12 2 4.5 20.3l.7.7L12 18l6.8 3 .7-.7z"/></svg>Start</button>' : ''}<button class="ghost" data-act="demo">Demo drive</button></div>${gpsNote ? `<p class="fine">${gpsNote}</p>` : ''}` : '';
+  const btns = route && !addingStop ? `<div class="btns">${startReal ? '<button class="primary" data-act="start"><svg width="20" height="20" viewBox="0 0 24 24" fill="#fff"><path d="M12 2 4.5 20.3l.7.7L12 18l6.8 3 .7-.7z"/></svg>Start</button>' : ''}<button class="ghost" data-act="demo">Demo drive</button></div>${gpsNote ? `<p class="fine">${gpsNote}</p>` : ''}` : '';
   const meta = [dest.category, fromM != null ? f.dist(fromM) + ' away' : ''].filter(Boolean).join(' · ');
   const back = dest.fromList ? '<button class="iconbtn" data-act="back" aria-label="Back to results"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' : '';
   return `<button class="grab" type="button" aria-label="Swipe up to expand or down to collapse"></button><div class="head">${back}<div style="flex:1"><h2>${f.esc(dest.name)}</h2>${meta ? `<p class="sub">${f.esc(meta)}</p>` : ''}<p class="sub">${f.esc(placeAddress(dest))}</p>
       ${dest.status ? `<p class="sub"><em class="${dest.status.open ? 'op' : 'cl'}" style="font-style:normal;font-weight:600">${f.esc(dest.status.text)}</em></p>` : ''}</div>
-    <button class="iconbtn" data-act="save" aria-label="${saved ? 'Edit saved location' : 'Save and name this place'}" title="${saved?'Edit saved location':'Save location'}">${starIcon(saved)}</button>${closeBtn}</div>${top}${btns}${mem}`;
+    <button class="iconbtn" data-act="save" aria-label="${saved ? 'Edit saved location' : 'Save and name this place'}" title="${saved?'Edit saved location':'Save location'}">${starIcon(saved)}</button>${closeBtn}</div>${stops===null?'':stopEditor(stops,addingStop)}${top}${btns}${mem}`;
 }
 
+// Load the optional Claude engine only when a real drive has a traffic-aware
+// route. A reroute may recover from OSRM; don't let a late import attach to
+// an ended drive or initialize twice. This does not make any API requests.
+export function ensureTrafficMonitor(drive, isCurrent, load=()=>import('./nav/traffic.js'), now=Date.now) {
+  if(!drive || drive.demo || !drive.route?.trafficAware || drive.monitor || !isCurrent()) return Promise.resolve(false);
+  if(drive.trafficLoad) return drive.trafficLoad;
+  const pending=Promise.resolve().then(load).then(mod=>{
+    if(!isCurrent() || drive.demo || !drive.route?.trafficAware || drive.monitor) return false;
+    const monitor=mod.createTrafficMonitor();
+    monitor.checked(now());
+    drive.trafficApi=mod;drive.monitor=monitor;
+    return true;
+  }).catch(()=>false).finally(()=>{if(drive.trafficLoad===pending)drive.trafficLoad=null;});
+  drive.trafficLoad=pending;
+  return pending;
+}
+// Use the same minute rounding and one-minute minimum as the main ETA.
+const previewMinutes = seconds => Number.isFinite(seconds) && seconds>=0 ? Math.max(1,Math.round(seconds/60)) : null;
+export function trafficSnapshot(route, alongM) {
+  const live=route?.liveTraffic;
+  return live && Number.isFinite(alongM) && alongM>=live.alongM-50 ? live : null;
+}
+export function refreshCheckedTraffic(api, route, state, set, stops) {
+  if(typeof api?.refreshTraffic!=='function'||!set?.trafficAware||!Array.isArray(set.routes))return false;
+  const routes=set.routes.filter(r=>r&&sameStops(stops,r.stops??[]));
+  return !!routes.length&&api.refreshTraffic(route,state,{...set,routes})===true;
+}
+export function trafficPreview(route) {
+  if(!route?.trafficAware) return '<p class="fine">Estimate without live traffic.</p>';
+  const typical=Number.isFinite(route.durationTypicalS)?' · Typical '+f.dur(route.durationTypicalS):'';
+  const totalMin=previewMinutes(route.duration ?? route.durationS), typicalMin=previewMinutes(route.durationTypicalS);
+  const difference=totalMin!==null&&typicalMin!==null?totalMin-typicalMin:null;
+  const delay=Number.isFinite(route.trafficDelayS)&&difference!==null
+    ?(difference>=0?' · +'+difference+' min traffic':' · '+(-difference)+' min faster than typical'):' · Delay unavailable';
+  return `<p class="fine">Live traffic (Mapbox) estimate${typical}${delay}</p>${trafficLegend(route)}`;
+}
+export function trafficLegend(route, alongM) {
+  return route?.trafficAware&&(trafficSnapshot(route,alongM)?.traffic??route.traffic)?.length?'<div class="traffic-legend" aria-label="Mapped traffic congestion"><span class="traffic-low">Free</span><span class="traffic-moderate">Moderate</span><span class="traffic-heavy">Heavy</span><span class="traffic-severe">Severe</span><span class="traffic-unknown">Unknown</span></div>':'';
+}
+export function trafficDelayText(route, state, data, demo=false, ageMs=0) {
+  if(demo||!route?.trafficAware||state?.gps!=='ok'||state?.routeState!=='on_route'||!data?.available) return '';
+  const age=Number.isFinite(ageMs)&&ageMs>=60000?' · '+Math.floor(ageMs/60000)+' min old':'';
+  return 'Live traffic (Mapbox) · '+(Number.isFinite(data.delayS)?'+'+Math.ceil(Math.max(0,data.delayS)/60)+' min traffic estimate':'Delay unavailable')+age;
+}
 // ---- driving display ----
 // model: buildInstructionModel() output (js/nav/instruction.js). When guidance isn't reliable
 // (weak/lost GPS, checking or off route) the banner says so instead of showing a live countdown.
