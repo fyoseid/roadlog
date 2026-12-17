@@ -55,3 +55,14 @@ Suggested use in `onDriveFix` (map drawing is ChatGPT's):
 `const pos = markerPosition(st, fix, st.routeState === 'on_route' ? null : drive.road.snap(fix)); mv.setMe(pos.point, null, live.heading);`
 
 This is display only. Navigation progress, off-route detection and trip distance still use the raw fixes.
+
+## Railroad crossings and time-based speed limits (added)
+
+- **Railroad crossings.** Road/rail level crossings (`railway=level_crossing`) are fetched and become signs of type `level_crossing`.
+  - They count for both directions of travel.
+  - Each has `gates: true|false|null`, from `crossing:barrier`.
+  - They appear in `signsOnRoute`, the tracker and `signsNear`, but not in `current().signs`.
+  - **UI (ChatGPT):** `signVisual` needs a crossing icon. Until then it skips the type, which is safe.
+- **School zones and other time-based limits.** `maxspeed:conditional` values with day/time conditions, such as `20 mph @ (Mo-Fr 07:00-08:30,14:30-16:00)`, are evaluated at the fix time in the phone's local time.
+  - Outside those hours the base limit is shown; before this change the whole road showed "–".
+  - Conditions that can't be checked (`wet`, `when children are present`, directional conditionals) still give "–".
