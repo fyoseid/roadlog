@@ -203,6 +203,13 @@ export function createMapView(el) {
       drawTraffic(route,traffic);
     },
     refreshTraffic(route,alongM) { if(trafficEnabled)drawTraffic(route,true,alongM); },
+    setTrafficPresentation(route,enabled,alongM) {
+      const show=!!(enabled&&route?.trafficAware);
+      if(show!==trafficEnabled) {
+        drawTraffic(route,show,alongM);
+        routeLine?.setStyle({color:show?'#8a97a7':'#3677f5'});
+      }
+    },
     // grey out the part already driven
     setProgress(route, i, p, alongM) {
       if (!route) return;
