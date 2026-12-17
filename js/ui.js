@@ -93,6 +93,9 @@ export function avoidOptions(value) {
   const selected=normalizeAvoid(value);
   return `<fieldset class="avoid-options"><legend>Avoid on this route</legend>${Object.entries(AVOID_LABELS).map(([key,label])=>`<button type="button" data-act="avoid-toggle" data-avoid="${key}" aria-pressed="${selected.includes(key)}">${label[0].toUpperCase()+label.slice(1)}</button>`).join('')}</fieldset>`;
 }
+export function roundTripOption(on) {
+  return `<fieldset class="avoid-options roundtrip-option"><legend>Trip type</legend><button type="button" data-act="roundtrip-toggle" aria-pressed="${!!on}">Round trip (come back here)</button></fieldset>`;
+}
 export function avoidNotice(route) {
   const wanted=normalizeAvoid(route?.avoidRequested), applied=normalizeAvoid(route?.avoid);
   if(!wanted.length)return '';
@@ -128,7 +131,7 @@ export function personalTripEstimate(prediction) {
 }
 
 // ---- destination preview: current route estimate, then personal history ----
-export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, hist, pattern, demoHere, error, saved, fromM, stops=null, addingStop=false, avoid=null, routeTemplate=null, prediction=null}) {
+export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, hist, pattern, demoHere, error, saved, fromM, stops=null, addingStop=false, avoid=null, routeTemplate=null, prediction=null, roundTrip=null}) {
   let top;
   if (error) top = `<p class="muted" style="margin-top:12px">${f.esc(error)}</p><div class="btns"><button class="ghost" data-act="retry">Try again</button></div>`;
   else if (!route) top = '<div class="big" style="margin-top:12px"><span class="t num" style="color:#a7b1af">…</span><span class="e">Finding the best route</span></div>';
@@ -160,7 +163,7 @@ export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, 
   const back = dest.fromList ? '<button class="iconbtn" data-act="back" aria-label="Back to results"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' : '';
   return `<button class="grab" type="button" aria-label="Swipe up to expand or down to collapse"></button><div class="head">${back}<div style="flex:1"><h2>${f.esc(dest.name)}</h2>${meta ? `<p class="sub">${f.esc(meta)}</p>` : ''}<p class="sub">${f.esc(placeAddress(dest))}</p>
       ${dest.status ? `<p class="sub"><em class="${dest.status.open ? 'op' : 'cl'}" style="font-style:normal;font-weight:600">${f.esc(dest.status.text)}</em></p>` : ''}</div>
-    <button class="iconbtn" data-act="save" aria-label="${saved ? 'Edit saved location' : 'Save and name this place'}" title="${saved?'Edit saved location':'Save location'}">${starIcon(saved)}</button>${closeBtn}</div>${top}${btns}${route?personalTripEstimate(prediction):''}${stops!==null||avoid!==null?`<section class="planning-options" aria-label="Plan your route">${stops===null?'':stopEditor(stops,addingStop)}${avoid===null?'':avoidOptions(avoid)}${stops===null||addingStop?'':routeTemplateControl(routeTemplate)}</section>`:''}${mem}`;
+    <button class="iconbtn" data-act="save" aria-label="${saved ? 'Edit saved location' : 'Save and name this place'}" title="${saved?'Edit saved location':'Save location'}">${starIcon(saved)}</button>${closeBtn}</div>${top}${btns}${route?personalTripEstimate(prediction):''}${stops!==null||avoid!==null?`<section class="planning-options" aria-label="Plan your route">${stops===null?'':stopEditor(stops,addingStop)}${avoid===null?'':avoidOptions(avoid)}${roundTrip===null?'':roundTripOption(roundTrip)}${stops===null||addingStop?'':routeTemplateControl(routeTemplate)}</section>`:''}${mem}`;
 }
 
 // Load the optional Claude engine only when a real drive has a traffic-aware

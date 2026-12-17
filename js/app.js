@@ -44,6 +44,7 @@ let plannedStops = [], addingStop = false, activeRouteTemplate = null;
 const supportsStops = typeof rerouteEngine.remainingStops === 'function';
 const supportsAvoid = Array.isArray(provider.AVOID_TYPES);
 let plannedAvoid = supportsAvoid ? ui.readAvoid() : [];
+let plannedRoundTrip = false; // round trip: go to dest (after any stops) and come back to the start
 let drive = null;       // the trip in progress
 let addressReq = null, routeError = null;
 let follow = true, gpsDenied = false, firstFix = true, wakeLock = null, mini = null, histKind = 'real';
@@ -82,9 +83,11 @@ function setTurnsOpen(on) {
   else {$('turnRows').innerHTML='';renderedTurnList='';}
   placeFabs();
 }
+// Round trips end where they started, so turn text says "your start" for the last leg.
+function driveDestName(d) { return d?.roundTrip ? 'your start' : dest?.name; }
 function refreshTurns(d,st,model) {
   if(!turnsOpen||!d)return;
-  const html=ui.upcomingTurns(d.route,st,model,dest?.name);
+  const html=ui.upcomingTurns(d.route,st,model,driveDestName(d));
   if(html!==renderedTurnList){$('turnRows').innerHTML=html;renderedTurnList=html;}
 }
 $('turnToggle').addEventListener('click',()=>setTurnsOpen(!turnsOpen));
@@ -332,13 +335,13 @@ function renderPreview(extra = {}) {
   const demoHere = store.byKind('demo').filter(t => near(t, dest.lat, dest.lon)).length;
   const from = freshMe() ? hav([me.lat, me.lon], [dest.lat, dest.lon]) : null;
   $('preview').innerHTML = ui.preview({dest, route, routes: routeSet?.routes || [], sel: routeSel, startReal: sp.real || !!freshMe(), hist, pattern: timePattern(hist), prediction, demoHere, saved: places.isSaved(dest), fromM: from,
-    gpsNote: sp.real ? '' : sp.manual ? 'This route starts from the point you picked. Turn on location to navigate for real.' : (gpsDenied ? 'Location is off, so this route starts from the middle of the map. Long-press the map to pick your start, or turn on location to navigate.' : 'Waiting for your location, so this route starts from the middle of the map.'), error: routeError, stops:supportsStops?plannedStops:null, addingStop, avoid:supportsAvoid?plannedAvoid:null, routeTemplate:activeRouteTemplate, ...extra});
+    gpsNote: sp.real ? '' : sp.manual ? 'This route starts from the point you picked. Turn on location to navigate for real.' : (gpsDenied ? 'Location is off, so this route starts from the middle of the map. Long-press the map to pick your start, or turn on location to navigate.' : 'Waiting for your location, so this route starts from the middle of the map.'), error: routeError, stops:supportsStops?plannedStops:null, addingStop, avoid:supportsAvoid?plannedAvoid:null, routeTemplate:activeRouteTemplate, roundTrip:supportsStops?plannedRoundTrip:null, ...extra});
   placeFabs();
 }
 async function chooseDest(d, keepStops=false) {
   if(drive)return;
   cancelSearch(); addressReq?.abort();
-  if(!keepStops){plannedStops=[];activeRouteTemplate=null;plannedAvoid=supportsAvoid?ui.readAvoid():[];} addingStop=false; mv.setStops(plannedStops);
+  if(!keepStops){plannedStops=[];plannedRoundTrip=false;activeRouteTemplate=null;plannedAvoid=supportsAvoid?ui.readAvoid():[];} addingStop=false; mv.setStops(plannedStops);
   show('results',false); q.blur(); dest = d; routeError = null;
   if(!d.sub || d.hasStreet!==true) {
     const a=addressReq=new AbortController();
@@ -355,14 +358,18 @@ async function chooseDest(d, keepStops=false) {
   routeReq?.abort(); const ctl = routeReq = new AbortController();
   try {
     const requestedStops = plannedStops.map(p=>p.slice()), requestedAvoid=plannedAvoid.slice();
-    const set = await routing.routes(routeOrigin.ll, [d.lat, d.lon], {alternatives: true, signal: ctl.signal, stops:requestedStops, avoid:requestedAvoid});
+    let set, expectStops=requestedStops;
+    if (plannedRoundTrip) {
+      const plan=routing.roundTripPlan({origin:routeOrigin.ll, destination:[d.lat,d.lon], stops:requestedStops});
+      expectStops=plan.stops; set=routing.markRoundTrip(await routing.planRoutes(plan,{alternatives:true, signal:ctl.signal, avoid:requestedAvoid}), d.name);
+    } else set = await routing.routes(routeOrigin.ll, [d.lat, d.lon], {alternatives: true, signal: ctl.signal, stops:requestedStops, avoid:requestedAvoid});
     if (dest !== d || ctl.signal.aborted || routeReq!==ctl) return;
-    if (!set.routes?.length || set.routes.some(r=>!ui.sameStops(requestedStops,r.stops??[]))) {routeError='Routing service did not preserve your stops. Try again.';renderPreview();return;}
+    if (!set.routes?.length || set.routes.some(r=>!ui.sameStops(expectStops,r.stops??[]))) {routeError='Routing service did not preserve your stops. Try again.';renderPreview();return;}
     if (!ui.sameAvoid(requestedAvoid,set.avoidRequested) || set.routes.some(r=>!ui.sameAvoid(requestedAvoid,r.avoidRequested))) {routeError='Routing service did not preserve your avoid choices. Try again.';renderPreview();return;}
     routeSet = routing.labelRoutes(set); selectRoute(0, true);
   } catch (e) {
     if (dest !== d || ctl.signal.aborted || routeReq!==ctl || e.code === 'aborted') return;
-    routeError = e.code === 'no_route' ? 'No driving route found to this place.' : e.code === 'bad_response' ? 'The route service sent an answer Roadlog couldn\'t read.' : 'The route service isn\'t reachable right now.'; renderPreview();
+    routeError = e.code === 'too_many_stops' ? 'A round trip can have at most '+(routing.MAX_ROUND_TRIP_STOPS)+' stops. Remove a stop or turn off Round trip.' : e.code === 'no_route' ? 'No driving route found to this place.' : e.code === 'bad_response' ? 'The route service sent an answer Roadlog couldn\'t read.' : 'The route service isn\'t reachable right now.'; renderPreview();
   }
 }
 function selectRoute(i, fit) {
@@ -377,6 +384,7 @@ function clearRoute() { activeRouteTemplate=null;plannedStops=[];addingStop=fals
 $('preview').addEventListener('click', e => {
   const button=e.target.closest('[data-act]');
   const a = button?.dataset.act;
+  if(a==='roundtrip-toggle'&&supportsStops&&dest){plannedRoundTrip=!plannedRoundTrip;chooseDest(dest,true);return;}
   if(a==='avoid-toggle'&&supportsAvoid&&dest){plannedAvoid=ui.toggleAvoid(plannedAvoid,button.dataset.avoid,!activeRouteTemplate);chooseDest(dest,true);return;}
   if(a==='stop-add'&&supportsStops&&plannedStops.length<8){addingStop=true;dismissSearch();renderPreview();$('preview').classList.remove('expanded');toast('Tap the map to add a stop');return;}
   if(a==='stop-cancel'){addingStop=false;renderPreview();return;}
@@ -407,7 +415,7 @@ async function startDrive(demo) {
   if (demo) sim = createSim(route, fix => onDriveFix(fix), 4);
   const clock = demo ? () => sim.t : () => Date.now();
   const origin = {lat: +routeOrigin.ll[0].toFixed(5), lon: +routeOrigin.ll[1].toFixed(5), label: demo ? 'Demo start' : 'Your location'};
-  drive = {demo, sim, hist, session: createSession({kind, route, dest, origin, clock}), route, gate: createRerouteGate({demo}),
+  drive = {demo, sim, hist, roundTrip: !!route.roundTrip, endLL: route.roundTrip ? routeOrigin.ll.slice() : [dest.lat, dest.lon], session: createSession({kind, route, dest, origin, clock, roundTrip: !!route.roundTrip}), route, gate: createRerouteGate({demo}),
     nav: createNavigator(route, NAV), guide: createSpokenGuidance({voice}), gps: null, gotFix: false, arriveHits: 0, watch: null};
   const owner=drive;
   drive.road=roadInfo.createRoadInfo({onUpdate:()=>{if(drive===owner)updateRoad();}});
@@ -420,7 +428,7 @@ async function startDrive(demo) {
   show('top', false); show('fabs', false); show('banner', true); show('navbar', true); showRouteInfo('', route); show('mute', true); renderMute();
   follow = true; show('recenter', false);
   mv.setNavMode(true);
-  if(demo || current) voice.say(routing.stepText(route.steps[0], dest.name), {protect: true});   // the first turn cue waits for it to finish
+  if(demo || current) voice.say(routing.stepText(route.steps[0], route.roundTrip ? 'your start' : dest.name), {protect: true});   // the first turn cue waits for it to finish
   if (demo) { show('simbar', true); setSimButtons(4); sim.start(); }
   else {
     // use the last real position only if it is recent; never invent one
@@ -439,9 +447,9 @@ document.addEventListener('visibilitychange', async () => { const d=drive; if (d
 // no new fix this second: let the navigator age the GPS state, and keep the banner honest
 function watchTick(d) {
   const st = d.nav.update(null, Date.now()), live = d.session.live();
-  const {model} = d.guide.update(st, {destName: dest.name, fresh: false});     // stops any cue first if guidance went unreliable
+  const {model} = d.guide.update(st, {destName: driveDestName(d), fresh: false});     // stops any cue first if guidance went unreliable
   d.model = model;
-  ui.hud(hudEl, {model, live, demo: d.demo, simX: d.sim?.x || 1, hist: d.hist, destName: dest.name});
+  ui.hud(hudEl, {model, live, demo: d.demo, simX: d.sim?.x || 1, hist: d.hist, destName: driveDestName(d)});
   refreshTurns(d,st,model);
   // GPS gap: keep the countdown and car moving along the route at the last speed, marked approximate (js/nav/gap.js)
   const gap = (st.gps!=='ok' || Date.now()-(d.latestFix?.t??Date.now())>2500) && d.latestStateRoute===d.route ? d.gapEst?.estimate(Date.now()) : null;
@@ -494,7 +502,7 @@ function onDriveFix(fix) {
   }
   // Arrival: the navigator's route-progress check, confirmed by the raw position being near the
   // route end or the destination pin on two fixes in a row (one GPS jump can't end the trip).
-  const nearEnd = reliable && (hav(p, r.geometry[r.geometry.length - 1]) <= ARRIVE_CONFIRM_M || hav(p, [dest.lat, dest.lon]) <= NAV.arriveRadiusM);
+  const nearEnd = reliable && (hav(p, r.geometry[r.geometry.length - 1]) <= ARRIVE_CONFIRM_M || hav(p, drive.endLL) <= NAV.arriveRadiusM);
   drive.arriveHits = st.arrived && nearEnd ? drive.arriveHits + 1 : 0;
   if (drive.arriveHits >= 2) return arrive();
   if (st.reroute) maybeReroute(p, Number.isFinite(fix.heading) ? fix.heading : live.heading);
@@ -503,10 +511,10 @@ function onDriveFix(fix) {
   // Turn-by-turn: the guidance engine schedules cues; speech.js speaks them now or drops them.
   // adaptive cue distances: the fix's own speed (no smoothing lag), else the trip's filtered speed
   const speedMps = st.gps !== 'ok' ? undefined : Number.isFinite(fix.speed) && fix.speed >= 0 && fix.speed<=67 ? fix.speed : Number.isFinite(live.currentMs) ? live.currentMs : undefined;
-  const {model} = drive.guide.update(st, {speedMps, destName: dest.name});
+  const {model} = drive.guide.update(st, {speedMps, destName: driveDestName(drive)});
   drive.model = model;
   if (!drive.demo) { drive.gapEst ??= createGapEstimator(); if (reliable) drive.gapEst.note(st, speedMps, now); }
-  ui.hud(hudEl, {model, live, demo: drive.demo, simX: drive.sim?.x || 1, hist: drive.hist, destName: dest.name});
+  ui.hud(hudEl, {model, live, demo: drive.demo, simX: drive.sim?.x || 1, hist: drive.hist, destName: driveDestName(drive)});
   refreshTurns(drive,st,model);
   placeFabs();
 }
@@ -520,7 +528,8 @@ async function reroute(p, heading) {
   toast('Finding a new route…', 2000);
   try {
     const stops = rerouteEngine.remainingStops?.(d.route, d.latestState) ?? [], avoid=ui.normalizeAvoid(d.route.avoidRequested);
-    const set = await routing.rerouteRoutes(p, [dest.lat, dest.lon], {signal:ctl.signal, heading, stops, avoid});
+    const set = await routing.rerouteRoutes(p, d.endLL, {signal:ctl.signal, heading, stops, avoid});
+    if (d.roundTrip) routing.markRoundTrip(set, stops.length ? dest.name : null);
     if (drive !== d || ctl.signal.aborted) return;
     const decision = rerouteDecision(d.latestState, {from: p, fix: d.latestFix, nowMs: Date.now()});
     if (decision === 'on_route') { ok = true; return; }   // back on the route meanwhile: keep it
@@ -574,7 +583,8 @@ async function checkTraffic(d,p,heading) {
   const started=Date.now(), ctl=d.trafficCtl=new AbortController(), original=d.route, stops=rerouteEngine.remainingStops?.(original,d.latestState)??[], avoid=ui.normalizeAvoid(original.avoidRequested);
   d.monitor.checked(Date.now());
   try{
-    const set=await routing.routes(p,[dest.lat,dest.lon],{alternatives:true,heading,stops,avoid,signal:ctl.signal,tries:1});
+    const set=await routing.routes(p,d.endLL,{alternatives:true,heading,stops,avoid,signal:ctl.signal,tries:1});
+    if(d.roundTrip)routing.markRoundTrip(set,stops.length?dest.name:null);
     const context={original,from:p,stops,at:started};
     if(ctl.signal.aborted||!validOffer(d,context)||!ui.sameAvoid(avoid,set.avoidRequested))return;
     // Refresh the current route only after the same stale-response guards as offers.
