@@ -44,3 +44,11 @@ export function rerouteDecision(navState, ctx = {}) {
 export function rerouteStillNeeded(navState, ctx) {
   return rerouteDecision(navState, ctx) === 'apply';
 }
+
+// Stops a reroute must still visit: every stop of the current route not yet reached, in order.
+// Rerouting must never silently drop a stop, so pass these as provider.route({stops}).
+export function remainingStops(route, navState) {
+  const stops = Array.isArray(route?.stops) ? route.stops : [];
+  const passed = Number.isInteger(navState?.stopsPassed) ? navState.stopsPassed : 0;
+  return stops.slice(Math.max(0, Math.min(passed, stops.length))).map(p => p.slice());
+}
