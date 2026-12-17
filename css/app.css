@@ -305,3 +305,10 @@ body.driving .map-compass{z-index:650}
 .traffic-legend .traffic-low::before{background:#16884b}.traffic-legend .traffic-moderate::before{background:#e4a11b}.traffic-legend .traffic-heavy::before{background:#d94e34}.traffic-legend .traffic-severe::before{background:#8e264d}
 
 .avoid-options{border:1px solid var(--line);border-radius:12px;margin:12px 0;padding:8px;display:flex;flex-wrap:wrap;gap:6px;min-width:0}.avoid-options legend{font-size:13px;font-weight:600;padding:0 6px}.avoid-options button{flex:1;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--soft);color:var(--ink);font-weight:600}.avoid-options button[aria-pressed=true]{background:#2466db;color:#fff;border-color:#2466db}.avoid-warning{font-size:13px;font-weight:600;color:var(--ink);padding:8px;border-left:3px solid #e6a23c;background:var(--soft);border-radius:4px}
+
+/* lane guidance (Claude) */
+#banner .lanes{display:flex;justify-content:center;gap:4px;padding:6px 12px 8px;background:rgba(0,0,0,.18)}
+#banner .lane{width:34px;height:34px;border-radius:7px;display:grid;place-items:center;color:rgba(255,255,255,.32)}
+#banner .lane.ok{color:#fff;background:rgba(255,255,255,.16)}
+#banner .lane svg{width:26px;height:26px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
