@@ -98,7 +98,7 @@ function convertRoute(raw, index) {
 
 // stops: optional intermediate [lat, lon] points, visited in order (at most MAX_STOPS).
 // The public OSRM server returns no alternatives for multi-stop requests, so none are asked for.
-export async function route({origin, destination, stops = [], alternatives = true, heading, signal} = {}) {
+async function routeFrom(kind, {origin, destination, stops = [], alternatives = true, heading, signal} = {}) {
   if (!validPoint(origin) || !validPoint(destination))
     throw new TypeError('origin and destination must be [lat, lon] coordinate pairs');
   if (!Array.isArray(stops) || stops.length > MAX_STOPS || !stops.every(validPoint))
@@ -110,7 +110,10 @@ export async function route({origin, destination, stops = [], alternatives = tru
   const coords = [origin, ...stops, destination].map(([lat, lon]) => `${lon},${lat}`).join(';');
   const headingParam = Number.isFinite(heading)
     ? `&bearings=${encodeURIComponent(`${Math.round(((heading % 360) + 360) % 360)},45` + ';'.repeat(stops.length + 1))}` : '';
-  const url = `${SERVICES.router}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${altParam}${headingParam}`;
+  const url = kind === 'mapbox'
+    // Mapbox returns at most 1 alternative; annotations give per-segment congestion for the map and delay
+    ? `${SERVICES.mapbox.directions}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${alternatives ? 'true' : 'false'}&annotations=congestion,duration${headingParam}&access_token=${encodeURIComponent(SERVICES.mapbox.token)}`
+    : `${SERVICES.router}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${altParam}${headingParam}`;
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; controller.abort(); }, SERVICES.timeoutMs || 10000);
@@ -134,18 +137,56 @@ export async function route({origin, destination, stops = [], alternatives = tru
     }
     if (data?.code === 'NoRoute' || data?.code === 'NoSegment')
       throw fail('no_route', data.message || 'No driving route was found');
+    if (response.status === 401 || response.status === 403 || response.status === 429)
+      throw fail(response.status === 429 ? 'rate_limited' : 'unauthorized', data?.message || `Routing service returned HTTP ${response.status}`);
     if (!response.ok)
       throw fail(response.status >= 500 ? 'network' : 'bad_response',
         data?.message || `Routing service returned HTTP ${response.status}`);
     if (data?.code !== 'Ok' || !Array.isArray(data.routes) || !data.routes.length)
       throw fail('bad_response', data?.message || 'Routing service returned no valid routes');
-    const routes = data.routes.slice(0, alternatives ? maxRoutes : 1).map(convertRoute).sort((a,b) => a.durationS - b.durationS || a.distanceM - b.distanceM);
+    const routes = data.routes.slice(0, alternatives ? maxRoutes : 1).map((r, i) => kind === 'mapbox' ? withTraffic(convertRoute(r, i), r) : convertRoute(r, i)).sort((a,b) => a.durationS - b.durationS || a.distanceM - b.distanceM);
     for (const r of routes) r.stops = stops.map(p => p.slice());
-    return {routes, origin: origin.slice(), destination: destination.slice(), stops: stops.map(p => p.slice()), requestedAt: Date.now()};
+    return {routes, provider: kind, trafficAware: kind === 'mapbox', origin: origin.slice(), destination: destination.slice(), stops: stops.map(p => p.slice()), requestedAt: Date.now()};
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
   }
+}
+
+
+// Route with live traffic when a Mapbox token is set; otherwise (or if Mapbox fails for any reason
+// but a cancel or "no road") the OSRM demo server, so navigation never depends on the traffic service.
+export const trafficConfigured = () => typeof SERVICES.mapbox?.token === 'string' && SERVICES.mapbox.token.length > 0;
+export async function route(opts = {}) {
+  if (!trafficConfigured()) return routeFrom('osrm', opts);
+  try { return await routeFrom('mapbox', opts); }
+  catch (e) {
+    if (e instanceof TypeError || e.code === 'aborted' || e.code === 'no_route') throw e;
+    const set = await routeFrom('osrm', opts);
+    set.trafficError = e.code || 'error';
+    return set;
+  }
+}
+
+// Traffic data from a Mapbox route: typical (no-traffic) duration, the delay traffic adds, and
+// congestion runs along the route as [{fromM, toM, level}] with level low|moderate|heavy|severe|unknown.
+const LEVELS = new Set(['low', 'moderate', 'heavy', 'severe', 'unknown']);
+function withTraffic(route, raw) {
+  const typical = Number(raw.duration_typical);
+  route.provider = 'mapbox'; route.trafficAware = true;
+  route.durationTypicalS = Number.isFinite(typical) && typical > 0 ? typical : null;
+  route.trafficDelayS = route.durationTypicalS == null ? null : Math.max(0, route.durationS - route.durationTypicalS);
+  const levels = [];
+  for (const leg of raw.legs || []) for (const c of leg.annotation?.congestion || []) levels.push(LEVELS.has(c) ? c : 'unknown');
+  const segs = [], n = route.cumM.length - 1;
+  // one congestion value per geometry segment; if the counts disagree the data can't be placed: none
+  if (levels.length === n) for (let i = 0; i < n; i++) {
+    const last = segs[segs.length - 1];
+    if (last && last.level === levels[i]) last.toM = route.cumM[i + 1];
+    else segs.push({fromM: route.cumM[i], toM: route.cumM[i + 1], level: levels[i]});
+  }
+  route.traffic = segs;
+  return route;
 }
 
 export const provider = {route};
