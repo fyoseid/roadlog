@@ -2,7 +2,7 @@ import SwiftUI
 import MapKit
 import RoadlogKit
 
-/// App state and drive loop. Every GPS fix goes through the shared engine (RoadlogKit.Engine), which
+/// App state and drive loop. Every GPS fix goes through the navigation engine (RoadlogKit.Engine), which
 /// decides progress, rerouting, arrival, spoken cues, speed-limit warnings and report alerts.
 @MainActor
 final class AppModel: ObservableObject {
@@ -29,7 +29,7 @@ final class AppModel: ObservableObject {
     let location = LocationService()
     let speech = SpeechService()
     let trips = TripStore()
-    private var engine: Engine?
+    private var engine: Engine? = Engine()
     private var rerouting = false
     private var lastRerouteAt = Date.distantPast
     private var driveStart = Date()
@@ -37,7 +37,6 @@ final class AppModel: ObservableObject {
     private var bannerTask: Task<Void, Never>?
 
     init() {
-        do { engine = try Engine() } catch { message = "Navigation engine failed to load: \(error)" }
         location.onFix = { [weak self] fix in Task { @MainActor in self?.handleFix(fix, fromDemo: false) } }
         location.start()
         refreshReports()
@@ -77,7 +76,7 @@ final class AppModel: ObservableObject {
             let plan = try await engine.planRoutes(from: [here.latitude, here.longitude], to: [dest.latitude, dest.longitude], roundTrip: roundTrip)
             routes = plan.routes
             if let r = route { fit(r) }
-        } catch EngineError.js(let code, _) where code == "no_route" {
+        } catch let e as RoutingError where e.code == "no_route" {
             message = "No driving route found to this place."
         } catch {
             message = "The route service isn't reachable right now."
@@ -104,7 +103,7 @@ final class AppModel: ObservableObject {
         demoTimer?.invalidate(); demoTimer = nil
         location.endDrive(); speech.stop()
         UIApplication.shared.isIdleTimerDisabled = false
-        let summary = try? engine?.endDrive()
+        let summary = engine?.endDrive()
         if arrived, !isDemo, let s = summary, let dest = destination?.placemark.coordinate {
             let trip = Trip(destName: destination?.name ?? "Destination", lat: dest.latitude, lon: dest.longitude, departedAt: driveStart,
                             elapsedS: s.elapsedS, distanceM: s.distanceM, maxSpeedMs: s.maxSpeedMs, roundTrip: roundTrip)
@@ -121,7 +120,7 @@ final class AppModel: ObservableObject {
 
     private func handleFix(_ fix: Fix, fromDemo: Bool) {
         guard mode == .driving, fromDemo == isDemo, let engine else { return }
-        guard let u = try? engine.update(fix) else { return }
+        guard let u = engine.update(fix) else { return }
         drive = u
         for line in u.say { speech.say(line) }
         for a in u.alerts { show("\(ReportType(rawValue: a.type)?.icon ?? "⚠️") \(a.label) reported ahead · \(Fmt.distance(a.aheadM)) · unverified"); speech.say("\(a.label) reported ahead") }
@@ -135,7 +134,10 @@ final class AppModel: ObservableObject {
         show("Finding a new route…")
         Task {
             defer { rerouting = false }
-            do { activeRoute = try await engine.reroute(from: [fix.lat, fix.lon], heading: fix.heading); speech.say("Route updated") }
+            do {
+                guard let r = try await engine.reroute(from: [fix.lat, fix.lon], heading: fix.heading) else { return }
+                activeRoute = r; speech.say("Route updated")
+            }
             catch { show("Couldn't update the route. Keep following the road.") }
         }
     }
@@ -164,13 +166,13 @@ final class AppModel: ObservableObject {
         let c = location.last?.coordinate
         guard let c else { show("Couldn't place the report: no location."); return }
         let heading: Double? = location.last.flatMap { $0.course >= 0 ? $0.course : nil }
-        let r = try? engine.addReport(type, lat: c.latitude, lon: c.longitude, heading: heading)
+        let r: AddReportResult? = engine.addReport(type, lat: c.latitude, lon: c.longitude, heading: heading)
         if r?.ok == true { show(r?.merged == true ? "\(type.label) already reported here. Thanks for confirming." : "\(type.label) reported. Saved on this phone.") }
         else { show(r?.code == "too_soon" ? "Please wait a few seconds between reports." : "Couldn't save the report.") }
         refreshReports()
     }
 
-    func refreshReports() { reports = (try? engine?.activeReports()) ?? [] }
+    func refreshReports() { reports = engine?.activeReports() ?? [] }
 
     // MARK: Helpers
 

@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.iOS(.v17), .macOS(.v14)],
     products: [.library(name: "RoadlogKit", targets: ["RoadlogKit"])],
     targets: [
-        .target(name: "RoadlogKit", resources: [.copy("Resources/roadlog-engine.js")]),
-        .testTarget(name: "RoadlogKitTests", dependencies: ["RoadlogKit"]),
+        .target(name: "RoadlogKit"),
+        .testTarget(name: "RoadlogKitTests", dependencies: ["RoadlogKit"], resources: [.copy("Resources/roadlog-engine.js"), .copy("Resources/golden.json")]),
     ]
 )

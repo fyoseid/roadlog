@@ -172,10 +172,10 @@ struct DriveBanner: View {
 
     private func arrow(_ s: NavStep?) -> String {
         switch s?.modifier ?? "" {
-        case "left", "sharp left": return "arrow.turn.up.left"
-        case "right", "sharp right": return "arrow.turn.up.right"
-        case "slight left": return "arrow.up.left"
-        case "slight right": return "arrow.up.right"
+        case "left", "sharp_left": return "arrow.turn.up.left"
+        case "right", "sharp_right": return "arrow.turn.up.right"
+        case "slight_left": return "arrow.up.left"
+        case "slight_right": return "arrow.up.right"
         case "uturn": return "arrow.uturn.down"
         default: return s?.type == "arrive" ? "mappin.circle.fill" : "arrow.up"
         }

@@ -1,12 +1,13 @@
 import Foundation
 
-/// Plain values returned by the shared JavaScript engine (ios/engine/entry.js). Field names match the JS.
-public struct Lane: Decodable, Equatable, Sendable {
+/// Plain values the engine returns to the app. Field names match the web app's engine (ios/engine/entry.js),
+/// so the JavaScript reference engine used in tests decodes into the same types.
+public struct Lane: Codable, Equatable, Sendable {
     public let dirs: [String]
     public let valid: Bool
 }
 
-public struct RouteStep: Decodable, Equatable, Sendable {
+public struct RouteStep: Codable, Equatable, Sendable {
     public let type: String?
     public let modifier: String?
     public let name: String?
@@ -15,7 +16,7 @@ public struct RouteStep: Decodable, Equatable, Sendable {
     public let text: String?
 }
 
-public struct PlannedRoute: Decodable, Equatable, Sendable {
+public struct PlannedRoute: Codable, Equatable, Sendable {
     public let distanceM: Double
     public let durationS: Double
     public let summary: String?
@@ -29,11 +30,11 @@ public struct PlannedRoute: Decodable, Equatable, Sendable {
     public let steps: [RouteStep]
 }
 
-public struct RoutePlan: Decodable, Sendable {
+public struct RoutePlan: Codable, Sendable {
     public let routes: [PlannedRoute]
 }
 
-public struct NavStep: Decodable, Equatable, Sendable {
+public struct NavStep: Codable, Equatable, Sendable {
     public let type: String?
     public let modifier: String?
     public let name: String?
@@ -41,7 +42,7 @@ public struct NavStep: Decodable, Equatable, Sendable {
     public let text: String?
 }
 
-public struct NavState: Decodable, Equatable, Sendable {
+public struct NavState: Codable, Equatable, Sendable {
     public let gps: String
     public let routeState: String
     public let alongM: Double?
@@ -57,22 +58,29 @@ public struct NavState: Decodable, Equatable, Sendable {
     public let snapped: [Double]?
 }
 
-public struct ReportAlert: Decodable, Equatable, Sendable {
+public struct ReportAlert: Codable, Equatable, Sendable {
     public let type: String
     public let label: String
     public let aheadM: Double
 }
 
-public struct TripSummary: Decodable, Equatable, Sendable {
+public struct TripSummary: Codable, Equatable, Sendable {
     public let elapsedS: Double
     public let movingS: Double
     public let distanceM: Double
     public let maxSpeedMs: Double
     public let avgSpeedMs: Double
     public let currentMs: Double
+    public var movingAvgMs: Double = 0
+    /// Direction of travel in degrees, once the car has moved.
+    public var heading: Double? = nil
+    public var samples: Int = 0
+    public var used: Int = 0
+    /// Fixes left out, by reason: accuracy, duplicate, jump, speed.
+    public var rejected: [String: Int] = [:]
 }
 
-public struct DriveUpdate: Decodable, Sendable {
+public struct DriveUpdate: Codable, Sendable {
     public let state: NavState
     /// Lines to speak now, in order.
     public let say: [String]
@@ -95,22 +103,25 @@ public struct Fix: Sendable {
     }
 }
 
-public struct Report: Decodable, Identifiable, Equatable, Sendable {
-    public let id: String
-    public let type: String
-    public let lat: Double
-    public let lon: Double
-    public let createdAt: Double
-    public let confirmedAt: Double?
-    public let expiresAt: Double
-    public let confirms: Int?
-    public let mine: Bool?
+public struct Report: Codable, Identifiable, Equatable, Sendable {
+    public var id: String
+    public var type: String
+    public var lat: Double
+    public var lon: Double
+    public var heading: Double?
+    public var createdAt: Double
+    public var confirmedAt: Double?
+    public var expiresAt: Double
+    public var confirms: Int?
+    public var notThere: Int?
+    public var mine: Bool?
 }
 
 public struct AddReportResult: Decodable, Sendable {
     public let ok: Bool
     public let merged: Bool?
     public let code: String?
+    public var report: Report? = nil
 }
 
 /// Report types, matching js/reports.js.
@@ -121,6 +132,10 @@ public enum ReportType: String, CaseIterable, Sendable {
         case .police: "Police"; case .crash: "Crash"; case .hazard: "Object on road"; case .stalled: "Stalled vehicle"
         case .roadwork: "Road work"; case .closure: "Road closed"; case .congestion: "Heavy traffic"
         }
+    }
+    /// Minutes a report stays on the map unless someone confirms it.
+    public var ttlMin: Double {
+        switch self { case .police, .hazard, .stalled: 60; case .crash: 120; case .roadwork: 1440; case .closure: 720; case .congestion: 30 }
     }
     public var icon: String {
         switch self {

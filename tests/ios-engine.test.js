@@ -7,7 +7,7 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 
-const BUNDLE = 'ios/RoadlogKit/Sources/RoadlogKit/Resources/roadlog-engine.js';
+const BUNDLE = 'ios/RoadlogKit/Tests/RoadlogKitTests/Resources/roadlog-engine.js';
 
 test('committed engine bundle matches the source (run node scripts/build-engine.mjs)', () => {
   const before = readFileSync(BUNDLE, 'utf8');
@@ -77,4 +77,10 @@ test('a network failure from the native bridge becomes a normal routing error', 
   const {ctx} = nativeContext({});
   ctx.__native.fetch = (id) => setImmediate(() => ctx.__fetchDone(id, -1, 'offline'));
   await assert.rejects(ctx.RoadlogEngine.planRoutes([39, -94], [39.01, -94], {}), e => !!e.code);
+});
+
+test('iPhone engine test drives are current (run node scripts/ios-golden.mjs)', async () => {
+  const {record, GOLDEN} = await import('../scripts/ios-golden.mjs');
+  const now = await record();
+  assert.ok(readFileSync(GOLDEN, 'utf8') === now, 'golden.json is stale: the web engine changed, so rerun node scripts/ios-golden.mjs and make the Swift engine match');
 });
