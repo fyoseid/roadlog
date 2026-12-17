@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.css">
 <link rel="stylesheet" href="css/app.css">
+<meta name="roadlog-feedback-endpoint" content="">
 </head>
 <body>
 <div id="map" aria-label="Map"></div>
@@ -50,7 +51,7 @@
 <div id="road-sign-legend" class="hide">Mapped road signs · not live</div>
 <button class="fab hide" id="recenter" aria-label="Re-center on my car"><svg viewBox="0 0 24 24" fill="#14263d"><path d="M12 2 4.5 20.3l.7.7L12 18l6.8 3 .7-.7z"/></svg></button>
 <button class="fab hide" id="mute" aria-label="Mute voice"></button>
-<div id="simbar" class="hide" aria-label="Demo drive speed"><span>Demo</span><button data-x="1">1×</button><button data-x="4">4×</button><button data-x="12">12×</button></div>
+<div id="simbar" class="hide" aria-label="Demo drive speed"><span>Demo</span><button data-x="1">1×</button><button data-x="4">4×</button><button data-x="12">12×</button><button type="button" id="demoFeedback">Feedback</button></div>
 <section id="navbar" class="hide">
   <div class="r1">
     <div class="speed-cluster"><div id="speed" aria-label="Current speed"><b class="num" id="spd">–</b><small>mph</small></div><div id="limit" role="img" aria-label="Mapped speed limit unavailable" title="Mapped speed limit; follow posted signs"><small>MAP LIMIT</small><b id="limitval" class="num">–</b><small>MPH</small><small id="limitover" class="hide">OVER</small></div></div>
@@ -79,6 +80,20 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js"></script>
+<dialog id="feedbackDialog" aria-labelledby="feedbackTitle">
+  <h2 id="feedbackTitle">RoadLog feedback</h2>
+  <p>Use while parked or as a passenger. Only the note, build, and drive mode are shared when you tap Send.</p>
+  <form>
+    <label>What happened?<textarea name="note" maxlength="2000" rows="4" required></textarea></label>
+    <label hidden>Private team code<input name="code" type="password" autocomplete="off"></label>
+    <p role="status"></p>
+    <button type="submit" value="save">Save on this phone</button>
+    <button type="submit" value="send" disabled>Send to team</button>
+    <button type="button" data-feedback-close>Close</button>
+  </form>
+  <h3>Feedback on this phone</h3>
+  <ul></ul>
+</dialog>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

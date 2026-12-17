@@ -1,3 +1,4 @@
+import {openFeedback} from './feedback.js';
 // Roadlog: wires the modules together. Screens: search -> preview -> driving -> report; plus trips.
 import {createGapEstimator} from './nav/gap.js';
 import {createSpeedWatch} from './nav/speeding.js';
@@ -633,6 +634,12 @@ function arrive() {
 function openReport(trip, before, fromHistory) {
   if (mini) { mini.remove(); mini = null; }
   $('report').innerHTML = ui.report(trip, {before, fromHistory});
+  if (trip.kind === 'demo') {
+    const feedback = document.createElement('button');
+    feedback.type = 'button'; feedback.textContent = 'Leave demo feedback';
+    feedback.addEventListener('click', () => openFeedback('demo'));
+    $('report').append(feedback);
+  }
   $('report').dataset.trip = trip.id;
   sheet('report');
   mini = miniMap($('minimap'), trip.path, null);
@@ -748,7 +755,8 @@ function renderMute() {
 }
 $('mute').addEventListener('click', () => { voice.set(!voice.on); renderMute(); });
 function setSimButtons(x) { for (const b of $('simbar').querySelectorAll('button')) b.classList.toggle('on', +b.dataset.x === x); }
-$('simbar').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || !drive?.sim) return; drive.sim.setSpeed(+b.dataset.x); setSimButtons(+b.dataset.x); });
+$('demoFeedback').addEventListener('click', () => openFeedback('demo'));
+$('simbar').addEventListener('click', e => { const b = e.target.closest('button'); if (!b?.hasAttribute('data-x') || !drive?.sim) return; drive.sim.setSpeed(+b.dataset.x); setSimButtons(+b.dataset.x); });
 
 /* ---------- trips and dashboard ---------- */
 let groupsShown = [];
