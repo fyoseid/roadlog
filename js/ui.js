@@ -76,6 +76,22 @@ export function preview({dest, route, routes = [], sel = 0, startReal, gpsNote, 
     <button class="iconbtn" data-act="save" aria-label="${saved ? 'Edit saved location' : 'Save and name this place'}" title="${saved?'Edit saved location':'Save location'}">${starIcon(saved)}</button>${closeBtn}</div>${stops===null?'':stopEditor(stops,addingStop)}${top}${btns}${mem}`;
 }
 
+// Load the optional Claude engine only when a real drive has a traffic-aware
+// route. A reroute may recover from OSRM; don't let a late import attach to
+// an ended drive or initialize twice. This does not make any API requests.
+export function ensureTrafficMonitor(drive, isCurrent, load=()=>import('./nav/traffic.js'), now=Date.now) {
+  if(!drive || drive.demo || !drive.route?.trafficAware || drive.monitor || !isCurrent()) return Promise.resolve(false);
+  if(drive.trafficLoad) return drive.trafficLoad;
+  const pending=Promise.resolve().then(load).then(mod=>{
+    if(!isCurrent() || drive.demo || !drive.route?.trafficAware || drive.monitor) return false;
+    const monitor=mod.createTrafficMonitor();
+    monitor.checked(now());
+    drive.trafficApi=mod;drive.monitor=monitor;
+    return true;
+  }).catch(()=>false).finally(()=>{if(drive.trafficLoad===pending)drive.trafficLoad=null;});
+  drive.trafficLoad=pending;
+  return pending;
+}
 export function trafficPreview(route) {
   if(!route?.trafficAware) return '<p class="fine">Estimate without live traffic.</p>';
   const typical=Number.isFinite(route.durationTypicalS)?' · Typical '+f.dur(route.durationTypicalS):'';

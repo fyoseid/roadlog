@@ -120,3 +120,35 @@ test('traffic overlay geometry respects provider run boundaries and neutral unkn
  assert.deepEqual(trafficGeometry(route,parts[0],100),[[39.001,-94],[39.00175,-94]]);
  assert.deepEqual(trafficParts({...route,trafficAware:false}),[]);
 });
+
+import {ensureTrafficMonitor} from '../js/ui.js';
+test('traffic monitor initializes after an OSRM route recovers via reroute, once per drive',async()=>{
+ const drive={demo:false,route:{trafficAware:false}};let loads=0,checks=[];
+ const load=async()=>{loads++;return {createTrafficMonitor:()=>({checked:t=>checks.push(t)})}};
+ assert.equal(await ensureTrafficMonitor(drive,()=>true,load),false);
+ assert.equal(loads,0);
+ drive.route={trafficAware:true};
+ const first=ensureTrafficMonitor(drive,()=>true,load,()=>123);
+ const second=ensureTrafficMonitor(drive,()=>true,load,()=>123);
+ assert.equal(first,second);assert.equal(await first,true);
+ assert.equal(loads,1);assert.deepEqual(checks,[123]);
+ assert.equal(await ensureTrafficMonitor(drive,()=>true,load),false);
+ drive.route={trafficAware:false};assert.equal(await ensureTrafficMonitor(drive,()=>true,load),false);
+ drive.route={trafficAware:true};assert.equal(await ensureTrafficMonitor(drive,()=>true,load),false);
+ assert.equal(loads,1);
+});
+test('traffic monitor ignores demo, ended drives and fallback while module loads; can retry',async()=>{
+ let loads=0,active=true,resolve;
+ const drive={demo:true,route:{trafficAware:true}};
+ const load=()=>{loads++;return new Promise(r=>{resolve=r})};
+ assert.equal(await ensureTrafficMonitor(drive,()=>active,load),false);assert.equal(loads,0);
+ drive.demo=false;
+ const pending=ensureTrafficMonitor(drive,()=>active,load);await Promise.resolve();active=false;
+ resolve({createTrafficMonitor(){throw Error('must not initialize')}});assert.equal(await pending,false);
+ assert.equal(drive.monitor,undefined);
+ active=true;const pending2=ensureTrafficMonitor(drive,()=>active,load);await Promise.resolve();drive.route={trafficAware:false};
+ resolve({createTrafficMonitor(){throw Error('must not initialize')}});assert.equal(await pending2,false);
+ drive.route={trafficAware:true};
+ assert.equal(await ensureTrafficMonitor(drive,()=>active,()=>Promise.reject(Error('module unavailable'))),false);
+ assert.equal(await ensureTrafficMonitor(drive,()=>active,async()=>({createTrafficMonitor:()=>({checked(){}})})),true);
+});

@@ -387,8 +387,8 @@ async function startDrive(demo) {
   const owner=drive;
   drive.road=roadInfo.createRoadInfo({onUpdate:()=>{if(drive===owner)updateRoad();}});
   drive.latestFix=null; drive.latestState=null; drive.trafficAt=routeSet?.requestedAt??Date.now();
-  // Do not load or query the traffic feature on OSRM or demo drives.
-  if(!demo&&route.trafficAware)import('./nav/traffic.js').then(mod=>{if(drive===owner){owner.trafficApi=mod;owner.monitor=mod.createTrafficMonitor();owner.monitor.checked(Date.now());}}).catch(()=>{});
+  // Traffic is optional; initialize again if a later reroute recovers from OSRM.
+  ui.ensureTrafficMonitor(drive, () => drive===owner);
   mv.setStops([]); mv.drawRoute(route,!demo); // only the chosen route while driving
   sheet(null); show('results', false);
   document.body.classList.add('driving');
@@ -501,7 +501,7 @@ async function reroute(p, heading) {
     if (!ui.sameStops(stops, r.stops ?? [])) {toast('Updated route did not preserve stops. Keeping the current route.');return;}
     d.route = r; route = r; routeSet=set; routeSel=0; routeOrigin={ll:p,real:true};
     d.arriveHits=0;d.nav.setRoute(r); d.guide.reset();mv.drawRoute(r);
-    d.trafficAt=set.requestedAt??Date.now();updateTraffic(d);
+    d.trafficAt=set.requestedAt??Date.now();ui.ensureTrafficMonitor(d, () => drive===d);updateTraffic(d);
     updateRoad(); // clear the old-route signs until a state for the replacement route arrives
     $('routeinfo').textContent=set.routes.length===1?'Route updated · 1 route available':`Fastest estimate selected · ${set.routes.length} routes compared`;
     show('routeinfo',true);
