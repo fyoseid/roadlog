@@ -38,6 +38,9 @@ final class AppModel: ObservableObject {
     @Published var timePlan: LeavePlan?
     @Published var timeBusy = false
     @Published var timeNote: String?
+    // Where you left the car (step 8)
+    @Published var parked: ParkedCar?
+    private let parkedStore = ParkedCarStore()
 
     let location = LocationService()
     let speech = SpeechService()
@@ -53,6 +56,7 @@ final class AppModel: ObservableObject {
         location.onFix = { [weak self] fix in Task { @MainActor in self?.handleFix(fix, fromDemo: false) } }
         location.start()
         refreshReports()
+        parked = parkedStore.load()
     }
 
     var route: PlannedRoute? { routes.indices.contains(selected) ? routes[selected] : nil }
@@ -197,12 +201,35 @@ final class AppModel: ObservableObject {
             let trip = Trip(destName: destination?.name ?? "Destination", lat: dest.latitude, lon: dest.longitude, departedAt: driveStart,
                             elapsedS: s.elapsedS, distanceM: s.distanceM, maxSpeedMs: s.maxSpeedMs, roundTrip: roundTrip)
             trips.add(trip); lastTrip = trip
+            let fix = location.last.map { Fix(lat: $0.coordinate.latitude, lon: $0.coordinate.longitude, acc: $0.horizontalAccuracy, speed: nil, heading: nil, t: $0.timestamp.timeIntervalSince1970 * 1000) }
+            // A round trip ends where it started, so the car is there too.
+            if let p = ParkedCar.at(fix: fix, destination: roundTrip ? nil : [dest.latitude, dest.longitude], placeName: roundTrip ? "Your start" : (destination?.name ?? "Destination"),
+                                    now: Date().timeIntervalSince1970 * 1000) {
+                parkedStore.save(p); parked = p
+            }
         } else if arrived, let s = summary {
             lastTrip = Trip(destName: destination?.name ?? "Destination", lat: 0, lon: 0, departedAt: driveStart, elapsedS: s.elapsedS, distanceM: s.distanceM, maxSpeedMs: s.maxSpeedMs)
         }
         mode = arrived ? .arrived : .browse
         if !arrived { destination = nil; routes = [] }
         camera = .userLocation(fallback: .automatic)
+    }
+
+    func clearParked() { parkedStore.clear(); parked = nil }
+
+    /// Walking directions back to the car in Apple Maps.
+    func walkToCar() {
+        guard let p = parked else { return }
+        let item = MKMapItem(placemark: MKPlacemark(coordinate: CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon)))
+        item.name = "Your car"
+        item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
+    }
+
+    /// The text for "Share ETA" while driving, or nil when there is no arrival time yet (or in a demo).
+    var shareETAText: String? {
+        guard !isDemo, let end = activeRoute?.geometry.last, end.count >= 2 else { return nil }
+        let name = roundTrip ? "my starting point" : (destination?.name ?? "")
+        return ShareETA.text(destName: name, lat: end[0], lon: end[1], etaMs: drive?.state.etaMs, now: Date().timeIntervalSince1970 * 1000)
     }
 
     func doneArrived() { mode = .browse; destination = nil; routes = []; activeRoute = nil; lastTrip = nil }

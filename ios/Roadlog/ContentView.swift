@@ -41,7 +41,7 @@ struct ContentView: View {
                 case .preview: PreviewCard()
                 case .driving: DriveBar()
                 case .arrived: ArrivedCard()
-                case .browse: EmptyView()
+                case .browse: if model.parked != nil { ParkedCard() }
                 }
             }
         }
@@ -63,6 +63,12 @@ struct ContentView: View {
                 }
             }
             if let d = model.destination { Marker(d.name ?? "Destination", coordinate: d.placemark.coordinate) }
+            if model.mode != .driving, let p = model.parked {
+                Annotation("Your car", coordinate: .init(latitude: p.lat, longitude: p.lon)) {
+                    Image(systemName: "car.fill").font(.headline).foregroundStyle(.white).padding(7).background(.blue, in: Circle())
+                        .overlay(Circle().stroke(.white, lineWidth: 2))
+                }
+            }
             ForEach(model.reports) { r in
                 Annotation(ReportType(rawValue: r.type)?.label ?? "Report", coordinate: .init(latitude: r.lat, longitude: r.lon)) {
                     Text(ReportType(rawValue: r.type)?.icon ?? "⚠️").font(.title3).padding(6).background(.white, in: Circle())
@@ -322,6 +328,10 @@ struct DriveBar: View {
                 if model.isDemo { Text("Demo drive").font(.caption.weight(.semibold)).foregroundStyle(.red) }
             }
             Spacer()
+            if let text = model.shareETAText {
+                ShareLink(item: text) { Image(systemName: "square.and.arrow.up").font(.title3) }
+                    .frame(width: 44, height: 44).accessibilityLabel("Share my arrival time")
+            }
             Button("End") { model.end(arrived: false) }.buttonStyle(.bordered).tint(.red).controlSize(.large)
         }
         .padding(14).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20)).padding(.horizontal, 8)
@@ -336,10 +346,31 @@ struct ArrivedCard: View {
             if let t = model.lastTrip {
                 Text("\(model.isDemo ? "Demo drive · " : "")\(Fmt.duration(t.elapsedS)) · \(Fmt.distance(t.distanceM)) · top \(Fmt.mph(t.maxSpeedMs)) mph").foregroundStyle(.secondary)
                 if !model.isDemo { Text("Saved to your trips for \(t.destName).").font(.footnote) }
+                if !model.isDemo, let p = model.parked { Text(p.approximate ? "Parking spot saved (approximate: GPS was weak)." : "Parking spot saved.").font(.footnote).foregroundStyle(.secondary) }
             }
             Button("Done") { model.doneArrived() }.buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
         }
         .padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20)).padding(.horizontal, 8)
+    }
+}
+
+/// Where you left the car, with walking directions back to it.
+struct ParkedCard: View {
+    @EnvironmentObject var model: AppModel
+    var body: some View {
+        if let p = model.parked {
+            HStack(spacing: 12) {
+                Image(systemName: "car.fill").foregroundStyle(.blue)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Your car").font(.subheadline.weight(.semibold))
+                    Text("\(p.placeName) · parked \(Fmt.clock(p.at))\(p.approximate ? " · approximate" : "")").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                Button("Walk there") { model.walkToCar() }.buttonStyle(.bordered)
+                Button { model.clearParked() } label: { Image(systemName: "xmark") }.accessibilityLabel("Forget parking spot")
+            }
+            .padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16)).padding(.horizontal, 8)
+        }
     }
 }
 

@@ -157,6 +157,25 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(night.scope, "all"); XCTAssertEqual(night.n, 8)
     }
 
+    func testParkedCarAndShareETA() {
+        let now = 1799073320000.0
+        let good = ParkedCar.at(fix: Fix(lat: 38.85, lon: -94.83, acc: 12, speed: 0, heading: nil, t: now), destination: [38.86, -94.84], placeName: "Clinic", now: now)!
+        XCTAssertEqual([good.lat, good.lon], [38.85, -94.83]); XCTAssertFalse(good.approximate)
+        let rough = ParkedCar.at(fix: Fix(lat: 38.85, lon: -94.83, acc: 120, speed: 0, heading: nil, t: now), destination: [38.86, -94.84], placeName: "Clinic", now: now)!
+        XCTAssertEqual([rough.lat, rough.lon], [38.86, -94.84]); XCTAssertTrue(rough.approximate)
+        XCTAssertNil(ParkedCar.at(fix: nil, destination: nil, placeName: "", now: now))
+        let store = ParkedCarStore(defaults: UserDefaults(suiteName: "park-\(UUID().uuidString)")!)
+        XCTAssertNil(store.load()); store.save(good); XCTAssertEqual(store.load(), good); store.clear(); XCTAssertNil(store.load())
+
+        let t = ShareETA.text(destName: "Olathe Medical Center", lat: 38.8536, lon: -94.8325, etaMs: now + 12 * 60000 + 20000, now: now,
+                              timeZone: TimeZone(identifier: "America/Chicago")!, locale: Locale(identifier: "en_US_POSIX"))!
+        XCTAssertTrue(t.hasPrefix("I'm on my way to Olathe Medical Center. I should get there around 8:47"), t)
+        XCTAssertTrue(t.contains("(about 12 min)"), t)
+        XCTAssertTrue(t.hasSuffix("Map: https://maps.apple.com/?ll=38.85360,-94.83250&q=Olathe%20Medical%20Center"), t)
+        XCTAssertNil(ShareETA.text(destName: "x", lat: 0, lon: 0, etaMs: nil, now: now))
+        XCTAssertTrue(ShareETA.text(destName: "", lat: 0, lon: 0, etaMs: now + 2 * 3600000, now: now)!.contains("about 2 h 0 min"))
+    }
+
     func testWording() {
         func s(_ type: String, _ mod: String? = nil, name: String = "", ref: String = "", exit: Int? = nil, exits: String = "", dest: String = "") -> Step {
             Step(index: 0, type: type, providerType: type, modifier: mod, location: [0, 0], atM: 0, distanceM: 0, durationS: 0, name: name, ref: ref,
