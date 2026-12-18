@@ -49,3 +49,34 @@ test('time results identify sources, ranges, and uncertainty',()=>{
   assert.match(arrive,/Estimated arrival range/);
   assert.match(arrive,/Traffic forecast \+ Your real trip history/);
 });
+
+import {driveStopReady,driveStopPlan,driveStopResults} from '../js/route-planner-ui.js';
+test('active stop search requires fresh accepted stationary on-route real GPS',()=>{
+  const route={},now=10000,d={route,latestStateRoute:route,stopFixAccepted:true,
+    latestState:{gps:'ok',routeState:'on_route',alongM:300},latestFix:{lat:39,lon:-94,t:now-500,speed:0},gate:{busy:false}};
+  assert.equal(driveStopReady(d,now),true);
+  for(const bad of [{demo:true},{gate:{busy:true}},{latestStateRoute:{}},{stopFixAccepted:false},
+    {latestState:{...d.latestState,gps:'weak'}},{latestState:{...d.latestState,routeState:'off_route'}},
+    {latestState:{...d.latestState,arrived:true}},
+    ...[undefined,NaN,-1,0.5,5].map(speed=>({latestFix:{...d.latestFix,speed}})),
+    {latestFix:{...d.latestFix,t:now-3001}}])assert.equal(driveStopReady({...d,...bad},now),false);
+});
+test('active insertion preserves unvisited stops and rejects passed or ambiguous stops',()=>{
+  const route={stops:[[39.2,-94],[39.5,-94]],legs:[{index:0,endAtM:1000},{index:1,endAtM:2000}]};
+  const place={lat:39.3,lon:-94,alongM:1500},remaining=[route.stops[1]];
+  assert.deepEqual(driveStopPlan(route,1200,place,remaining,true),{stops:[[39.3,-94],[39.5,-94]],insertAt:0});
+  // Navigator counts a stop 15m early. Corridor engine must agree or no insertion.
+  assert.equal(driveStopPlan(route,990,place,remaining,true),null);
+  assert.equal(driveStopPlan(route,1550,place,remaining,true),null);
+  assert.equal(driveStopPlan(route,1200,{...place,alongM:2100},remaining,true),null);
+  assert.equal(driveStopPlan(route,2100,{...place,alongM:2200},[],true),null);
+  assert.equal(driveStopPlan(route,1200,place,Array(8).fill([39,-94]),false),null);
+  assert.deepEqual(driveStopPlan(route,2100,{...place,alongM:2200},[],false)?.stops,[[39.3,-94]]);
+});
+test('active stop list escapes provider names and only enables estimated detours',()=>{
+  const html=driveStopResults([{name:'<script>',aheadM:300,error:'failure'},
+    {name:'Fuel',aheadM:500,addedS:61,addedM:1600,etaMs:0,trafficAware:false}]);
+  assert.match(html,/&lt;script&gt;/);assert.ok(!html.includes('<script>'));
+  assert.match(html,/\+2 min/);assert.match(html,/no live traffic/);
+  assert.equal((html.match(/data-drive-stop-add=/g)||[]).length,1);
+});
