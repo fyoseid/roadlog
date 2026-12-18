@@ -470,3 +470,8 @@ body.view3d .map-compass{display:none}
 .layer-toggles button[aria-pressed=true]{background:var(--primary);border-color:var(--primary)}
 .layer-toggles button{border-radius:12px}
 #mute{color:var(--ink)}
+
+/* Same sign/report visuals as 2D; MapLibre DOM markers need explicit dimensions. */
+#map3d .road-symbol3d{width:30px;height:34px;z-index:250;pointer-events:none}
+#map3d .report-pin3d{width:34px;height:34px;padding:0;z-index:300;cursor:pointer}
+#map3d .car3d{z-index:1000;pointer-events:none}
