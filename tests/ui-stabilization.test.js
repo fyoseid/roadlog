@@ -544,3 +544,53 @@ test('report and vote role acknowledgement is per interaction and invalidated by
  for(const change of [{mode:'parked-or-passenger'},{mode:'demo',acknowledgedMode:'demo'},{acknowledged:false},{acknowledgedMode:''},{selected:null},{selected:''}]) assert.equal(reportCanCommit({...ready,...change}),false);
  assert.equal(reportCanCommit({...ready,mode:'parked-or-passenger',acknowledgedMode:'parked-or-passenger'}),true);
 });
+
+import {createDriveCamera, followDriveCamera} from '../js/mapview.js';
+test('driving camera uses Claude zoom with real-time smoothing even for fast demo fixes',()=>{
+ const c=createDriveCamera(), state={gps:'ok',fixAccepted:true,routeState:'on_route',step:{type:'continue',mod:'straight'},toManeuverM:1000};
+ const fix={speed:32,t:0}, live={currentMs:5}, route={geometry:[[39,-94],[39.1,-94]]};
+ assert.equal(c.update(state,fix,live,route,0),17);
+ for(let i=1;i<=6;i++){fix.t+=12000;assert.equal(c.update(state,fix,live,route,i*1000),17-i*.5);}
+ const turn={...state,step:{type:'turn',mod:'right'},toManeuverM:120};
+ for(let i=7;i<=13;i++)assert.equal(c.update(turn,fix,live,route,i*1000),14+(i-6)*.5);
+ assert.equal(c.zoom,17.5);
+ assert.equal(c.update({...turn,gps:'lost'},fix,live,route,14000),17.5);
+ assert.equal(c.update({...turn,fixAccepted:false},fix,live,route,15000),17.5);
+ assert.equal(c.update(state,fix,live,route,60000),17,'recovery must not jump');
+ assert.equal(c.update(state,fix,live,route,59000),17,'out-of-order clock ignored');
+ assert.equal(createDriveCamera().zoom,17,'another drive has independent camera');
+});
+test('camera ignores off-route maneuver and forwards fractional zoom to the map',()=>{
+ const c=createDriveCamera(), s={gps:'ok',fixAccepted:true,routeState:'off_route',step:{type:'turn'},toManeuverM:10};
+ const fix={speed:32};
+ c.update(s,fix,{},null,0);
+ assert.equal(c.update(s,fix,{},null,1000),16.5);
+ const calls=[], map={getZoom:()=>16,setView:(...a)=>calls.push(['zoom',...a]),panTo:(...a)=>calls.push(['pan',...a])};
+ followDriveCamera(map,[39,-94],16.5);
+ followDriveCamera(map,[39,-94],16,false);
+ followDriveCamera(map,null,17);
+ assert.deepEqual(calls,[['zoom',[39,-94],16.5,{animate:true}],['pan',[39,-94],{animate:false,duration:.5}]]);
+});
+
+import {createSim} from '../js/sim.js';
+import {createNavigator} from '../js/nav/progress.js';
+import {cumulative} from '../js/geo.js';
+test('demo route feeds accepted navigator maneuvers into the web camera without abrupt zoom',()=>{
+ const geometry=Array.from({length:51},(_,i)=>[39+i*100/111195,-94]), cum=cumulative(geometry);
+ const route={geometry,coords:geometry,cum,distanceM:cum.at(-1),durationS:180,steps:[
+  {type:'depart',at:0,dist:3500,dur:110},
+  {type:'turn',mod:'right',at:cum[35],dist:1500,dur:90},
+  {type:'arrive',at:cum.at(-1)}]};
+ const nav=createNavigator(route), cam=createDriveCamera(), output=[];
+ let t=0;
+ const sim=createSim(route,fix=>{
+   const st=nav.update(fix,fix.t);
+   output.push({zoom:cam.update(st,fix,{},route,t),distance:st.toManeuverM,type:st.step?.type,accepted:st.fixAccepted});
+   t+=1000;
+ },4);
+ for(let i=0;i<90;i++)sim.step();
+ assert.ok(output.filter(x=>x.accepted).length>40);
+ assert.ok(output.some(x=>x.distance>1000&&x.zoom<15),'highway zooms out');
+ assert.ok(output.some(x=>x.type==='turn'&&x.distance<150&&x.zoom>=16.5),'closes in as turn approaches');
+ for(let i=1;i<output.length;i++)assert.ok(Math.abs(output[i].zoom-output[i-1].zoom)<=.501,'no abrupt zoom');
+});
