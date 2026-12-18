@@ -472,3 +472,13 @@ export function searchList({q, intent, items, loading, error, poiError, source, 
     ${!loading && wider && !poiError && !error ? `<div class="btns"><button class="ghost small" data-act="wider">Search wider (${mi(wider)})</button></div>` : ''}
     ${!loading && items.length ? '<p class="fine">Places, hours and addresses come from OpenStreetMap and can be incomplete. Hours show only when they could be read reliably. No ratings: there is no free, reliable source for them.</p>' : ''}`;
 }
+
+// UI role acknowledgement is not proof of being a passenger or safely parked.
+export function reportInteractionMode(drive, fix) {
+  if (drive?.demo) return 'demo';
+  return drive || (Number.isFinite(fix?.speed) && fix.speed >= 1) ? 'passenger' : 'parked-or-passenger';
+}
+export function reportCanCommit({mode, acknowledgedMode, acknowledged, selected}) {
+  return (mode === 'passenger' || mode === 'parked-or-passenger') &&
+    mode === acknowledgedMode && acknowledged === true && typeof selected === 'string' && selected.length > 0;
+}

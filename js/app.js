@@ -59,36 +59,99 @@ function reportPosition() {
   if (freshMe()) return {lat: me.lat, lon: me.lon, heading: me.heading ?? null, where: 'at your location'};
   const c = mv.map.getCenter(); return {lat: c.lat, lon: c.lng, heading: null, where: 'at the center of the map (no GPS)'};
 }
+// Require a fresh, non-persistent role acknowledgement for each report/vote.
+// Navigation or movement requires a passenger, not a driver stopped in traffic.
+const reportMode = () => ui.reportInteractionMode(drive, freshMe());
+let pendingReport = null, cardId = null;
+function closeReportDialogs() {
+  pendingReport = null; cardId = null;
+  for (const id of ['reportDialog', 'reportCard']) { const d = $(id); if (d.open) d.close(); }
+}
+function setReportMode(d) {
+  const mode = reportMode();
+  if (d.dataset.reportMode !== mode) {
+    d.dataset.reportMode = mode;
+    d.querySelector('.report-parked').checked = false;
+    d.querySelector('.report-ack-text').textContent = mode === 'passenger'
+      ? "I'm a passenger, not the driver."
+      : 'I am safely parked or a passenger.';
+  }
+  return mode;
+}
+function requireReportSafe() {
+  if (reportMode() !== 'demo') return true;
+  closeReportDialogs(); toast('End the demo to edit real reports.'); return false;
+}
+function syncReportSafety() {
+  if (reportMode() === 'demo') { closeReportDialogs(); return; }
+  if ($('reportDialog').open) { setReportMode($('reportDialog')); refreshReportConfirm(); }
+  if ($('reportCard').open) { setReportMode($('reportCard')); refreshVoteConfirm(); }
+}
+function refreshReportConfirm() {
+  const d = $('reportDialog');
+  d.querySelector('[data-report-submit]').disabled = !ui.reportCanCommit({mode:reportMode(), acknowledgedMode:d.dataset.reportMode, acknowledged:d.querySelector('.report-parked').checked, selected:pendingReport?.type});
+}
 function openReportDialog() {
+  if (!requireReportSafe()) return;
   const d = $('reportDialog'), pos = reportPosition();
-  d.querySelector('.report-grid').innerHTML = Object.entries(REPORT_TYPES).map(([k, t]) => `<button type="button" data-report="${k}"><span aria-hidden="true">${t.icon}</span>${t.label}</button>`).join('');
-  d.querySelector('.report-where').textContent = 'Will be placed ' + pos.where + '.';
+  pendingReport = {pos, type:null}; // freeze and display the point selected at opening
+  d.querySelector('.report-grid').innerHTML = Object.entries(REPORT_TYPES).map(([k, t]) => `<button type="button" data-report="${k}" aria-pressed="false"><span aria-hidden="true">${t.icon}</span>${t.label}</button>`).join('');
+  d.querySelector('.report-where').textContent = 'Pin ' + pos.where + ' · ' + pos.lat.toFixed(5) + ', ' + pos.lon.toFixed(5);
+  d.dataset.reportMode = ''; setReportMode(d);
+  refreshReportConfirm();
   d.showModal();
 }
-let cardId = null;
 function openReportCard(id) {
+  if (!requireReportSafe()) return;
   const r = reports.get(id); if (!r) { drawReports(); return; }
   cardId = id; const c = $('reportCard');
   c.querySelector('h2').textContent = REPORT_TYPES[r.type].icon + ' ' + REPORT_TYPES[r.type].label;
-  c.querySelector('.report-meta').textContent = 'Reported ' + ageText(r) + (r.confirms ? ' · confirmed ' + r.confirms + '×' : '') + ' · unverified' + (r.mine ? ' · your report' : '');
+  c.querySelector('.report-meta').textContent = 'Reported ' + ageText(r) + (r.confirms ? ' · local confirmations ' + r.confirms : '') + ' · unverified · this phone only';
+  c.dataset.reportMode = ''; setReportMode(c); refreshVoteConfirm();
   c.showModal();
 }
 $('reportfab').addEventListener('click', openReportDialog);
+$('reportDialog').addEventListener('change', refreshReportConfirm);
+$('reportDialog').addEventListener('close', () => { if (!$('reportDialog').open) pendingReport = null; });
+$('reportCard').addEventListener('close', () => { if (!$('reportCard').open) cardId = null; });
 $('reportDialog').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.reportClose !== undefined) { $('reportDialog').close(); return; }
-  const type = b.dataset.report; if (!type) return;
-  const pos = reportPosition(), res = reports.add({type, ...pos});
-  $('reportDialog').close();
-  if (!res.ok) { toast(res.code === 'too_soon' ? 'Please wait a few seconds between reports.' : 'Couldn\'t place the report: no location.'); return; }
-  toast(res.merged ? REPORT_TYPES[type].label + ' already reported here. Thanks for confirming.' : REPORT_TYPES[type].label + ' reported. Saved on this phone.');
+  const d = $('reportDialog');
+  if (b.dataset.reportClose !== undefined) { d.close(); return; }
+  if (!d.open || !requireReportSafe() || !pendingReport) return;
+  const type = b.dataset.report;
+  if (type && Object.hasOwn(REPORT_TYPES, type)) {
+    pendingReport.type = type;
+    for (const option of d.querySelectorAll('[data-report]')) option.setAttribute('aria-pressed', String(option === b));
+    refreshReportConfirm();
+    return;
+  }
+  if (b.dataset.reportSubmit === undefined || !ui.reportCanCommit({mode:reportMode(), acknowledgedMode:d.dataset.reportMode, acknowledged:d.querySelector('.report-parked').checked, selected:pendingReport.type})) return;
+  const {type: selected, pos} = pendingReport;
+  const res = reports.add({type:selected, ...pos});
+  closeReportDialogs();
+  if (!res.ok) { toast(res.code === 'too_soon' ? 'Please wait a few seconds between reports.' : 'Could not place the report.'); return; }
+  const saved = reports.get(res.report.id);
+  if (!saved || saved.confirmedAt !== res.report.confirmedAt || saved.confirms !== res.report.confirms) { toast('Could not verify saving the report on this phone.'); drawReports(); return; }
+  toast(res.merged ? REPORT_TYPES[selected].label + ' · local confirmation saved.' : REPORT_TYPES[selected].label + ' · saved on this phone only.');
   drawReports();
 });
+function refreshVoteConfirm() {
+  const c = $('reportCard');
+  for (const b of c.querySelectorAll('[data-vote]')) b.disabled = !ui.reportCanCommit({mode:reportMode(), acknowledgedMode:c.dataset.reportMode, acknowledged:c.querySelector('.report-parked').checked, selected:cardId});
+}
+$('reportCard').addEventListener('change', refreshVoteConfirm);
 $('reportCard').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.vote === 'still') { reports.stillThere(cardId); toast('Thanks, report kept.'); }
-  if (b.dataset.vote === 'gone') { const r = reports.notThere(cardId); toast(r?.removed ? 'Report removed.' : 'Thanks, noted.'); }
-  $('reportCard').close(); drawReports();
+  const c = $('reportCard');
+  if (b.dataset.reportClose !== undefined) { c.close(); return; }
+  if (!c.open || !requireReportSafe() || !ui.reportCanCommit({mode:reportMode(), acknowledgedMode:c.dataset.reportMode, acknowledged:c.querySelector('.report-parked').checked, selected:cardId})) return;
+  if (b.dataset.vote === 'still') {
+    const r = reports.stillThere(cardId); toast(r ? 'Local confirmation recorded.' : 'Report has expired.');
+  } else if (b.dataset.vote === 'gone') {
+    const r = reports.notThere(cardId); toast(!r ? 'Report has expired.' : r.removed ? 'Report removed.' : 'Local update noted.');
+  } else return;
+  closeReportDialogs(); drawReports();
 });
 setInterval(drawReports, 60000);
 // Map symbol filters (3A): remembered on this phone.
@@ -130,6 +193,7 @@ function toast(msg, ms = 3500) { const t = $('toast'); t.textContent = msg; t.cl
 let sheetOpen = null;
 function sheet(id) { if(id!==sheetOpen) { if(id) $(id).classList.remove('expanded','collapsed'); sheetOpen=id; } for (const s of ['preview', 'trips', 'report', 'list']) show(s, s === id); if (id !== 'list') show('areabtn', false); placeFabs(); }
 function placeFabs() {
+  syncReportSafety();
   const open = ['preview', 'trips', 'report', 'list'].find(s => !$(s).classList.contains('hide'));
   const h = open ? $(open).offsetHeight : 0;
   show('fabs', !drive && h < innerHeight * 0.6); // a tall sheet covers the buttons, so hide them
@@ -175,7 +239,7 @@ function startGps() {
     const c = pos.coords;
     const fix = {lat: c.latitude, lon: c.longitude, acc: c.accuracy, speed: c.speed, heading: c.heading, t: pos.timestamp || Date.now()};
     const valid=Number.isFinite(fix.lat)&&Number.isFinite(fix.lon)&&Math.abs(fix.lat)<=90&&Math.abs(fix.lon)<=180&&Number.isFinite(fix.t);
-    if(valid && (!me || fix.t>me.t)) { me=fix; manual=null; }
+    if(valid && (!me || fix.t>me.t)) { me=fix; manual=null; syncReportSafety(); }
     if(!valid && !drive)return;
     if (drive && !drive.demo) return onDriveFix(fix);
     if (drive) return; // demo owns the car icon
@@ -518,6 +582,7 @@ async function startDrive(demo) {
   const origin = {lat: +routeOrigin.ll[0].toFixed(5), lon: +routeOrigin.ll[1].toFixed(5), label: demo ? 'Demo start' : 'Your location'};
   drive = {demo, sim, hist, destination, roundTrip:plannedRoundTrip, session: createSession({kind, route, dest:destination, origin, clock}), route, gate: createRerouteGate({demo}),
     nav: createNavigator(route, NAV), guide: createSpokenGuidance({voice}), gps: null, gotFix: false, arriveHits: 0, watch: null};
+  syncReportSafety();
   const owner=drive;
   drive.road=roadInfo.createRoadInfo({onUpdate:()=>{if(drive===owner)updateRoad();}});
   drive.latestFix=null; drive.latestState=null; drive.trafficAt=routeSet?.requestedAt??null;

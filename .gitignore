@@ -1,0 +1,4 @@
+node_modules/
+ios/Roadlog.xcodeproj/
+ios/Roadlog/Info.plist
+ios/RoadlogKit/.build/
