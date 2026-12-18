@@ -5,20 +5,27 @@ import {roadlogStyle, applyVectorTheme} from './mapstyle.js';
 
 // Leaflet zooms count 256 px tiles, MapLibre 512 px: the same view is one level lower in GL.
 export const glZoom = leafletZoom => leafletZoom - 1;
-// Put the car about two thirds down the screen so the road ahead fills the view.
-export const lookAhead = height => ({top: Math.round(Math.max(0, height) * 0.38), bottom: 0, left: 0, right: 0});
+// Put the car about 72% of the way down the part of the screen the driving panel leaves open,
+// so the road ahead fills the view and the car never hides behind the panel.
+export const lookAhead = (height, bottom = 0) => {
+  const b = Math.max(0, Math.min(bottom, height * 0.6)), open = Math.max(0, height - b);
+  return {top: Math.round(open * 0.44), bottom: Math.round(b), left: 0, right: 0};
+};
 // [lat, lon] -> [lon, lat]
 export const lngLat = p => [p[1], p[0]];
 export function lineFeature(coords) {
   return {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: (coords || []).map(lngLat)}};
 }
+// Apple-style close-up: the 3D view sits closer and steeper than the shared camera rule's 2D zoom.
+export const CLOSE = Object.freeze({zoomBoost: 1.4, pitchBoost: 18, maxPitch: 68, minPitch: 52});
 // Camera for one frame. bearing/pitch come from the shared camera rule (js/nav/camera.js).
-export function frame(point, view, height) {
-  return {center: lngLat(point), zoom: glZoom(view.zoom), bearing: view.bearing || 0, pitch: view.pitch ?? 45, padding: lookAhead(height)};
+export function frame(point, view, height, bottom = 0) {
+  const pitch = Math.max(CLOSE.minPitch, Math.min(CLOSE.maxPitch, (view.pitch ?? 45) + CLOSE.pitchBoost));
+  return {center: lngLat(point), zoom: glZoom(view.zoom) + CLOSE.zoomBoost, bearing: view.bearing || 0, pitch, padding: lookAhead(height, bottom)};
 }
 // The opening "zoom in on you": from the route overview down to the driving view.
-export function introFrame(point, view, height) {
-  return {...frame(point, view, height), duration: 1800, curve: 1.3, essential: true};
+export function introFrame(point, view, height, bottom = 0) {
+  return {...frame(point, view, height, bottom), duration: 1800, curve: 1.3, essential: true};
 }
 
 export const canUse3D = () => {
@@ -30,7 +37,7 @@ const ROUTE_SRC = 'rl-route', DONE_SRC = 'rl-done';
 const carHtml = '<svg viewBox="0 0 44 44" width="44" height="44" aria-hidden="true"><ellipse cx="22" cy="26" rx="13" ry="7" fill="#0006"/>' +
   '<path d="M22 5l12 30-12-7-12 7z" fill="#fff" stroke="#0b1220" stroke-width="2" stroke-linejoin="round"/><path d="M22 10l8.5 21.5L22 26.5z" fill="#2f6fed"/></svg>';
 
-export function createDrive3D(container, {theme = 'day', onFail = () => {}} = {}) {
+export function createDrive3D(container, {theme = 'day', onFail = () => {}, onUserMove = () => {}, insetBottom = () => 0} = {}) {
   let gl = null, ready = false, dayStyle = null, car = null, dest = null, heading = 0, failed = false;
   let pending = [], current = theme, routeColor = '#2f6fed';
   const run = fn => { if (ready) { try { fn(); } catch (e) { fail(e); } } else pending.push(fn); };
@@ -40,10 +47,12 @@ export function createDrive3D(container, {theme = 'day', onFail = () => {}} = {}
     if (gl || failed) return !failed;
     if (!canUse3D()) { fail(new Error('no WebGL')); return false; }
     try { dayStyle = await roadlogStyle(); } catch (e) { fail(e); return false; }
-    gl = new window.maplibregl.Map({container, style: structuredClone(dayStyle), interactive: false, attributionControl: {compact: true},
-      pitch: 45, zoom: 15, center: [-98.35, 39.5], maxPitch: 70, fadeDuration: 0});
+    gl = new window.maplibregl.Map({container, style: structuredClone(dayStyle), interactive: true, dragRotate: true, touchPitch: true, attributionControl: {compact: true},
+      pitch: 45, zoom: 15, center: [-98.35, 39.5], maxPitch: 75, fadeDuration: 0});
     gl.on('error', e => { if (!ready) fail(e?.error || e); });
     gl.on('webglcontextlost', () => fail(new Error('WebGL context lost')));
+    // The driver dragged, pinched, twisted or tilted the map: stop following until Re-center.
+    for (const ev of ['dragstart', 'rotatestart', 'pitchstart', 'zoomstart']) gl.on(ev, e => { if (e?.originalEvent) onUserMove(ev); });
     gl.once('load', () => {
       gl.addSource(DONE_SRC, {type: 'geojson', data: lineFeature([])});
       gl.addSource(ROUTE_SRC, {type: 'geojson', data: lineFeature([])});
@@ -104,10 +113,10 @@ export function createDrive3D(container, {theme = 'day', onFail = () => {}} = {}
     follow(point, view, {intro = false, animate = true} = {}) {
       if (!point || !view) return;
       run(() => {
-        const h = container.clientHeight || window.innerHeight;
-        if (intro) gl.flyTo(introFrame(point, view, h));
-        else if (animate) gl.easeTo({...frame(point, view, h), duration: 900, easing: t => t});
-        else gl.jumpTo(frame(point, view, h));
+        const h = container.clientHeight || window.innerHeight, b = insetBottom();
+        if (intro) gl.flyTo(introFrame(point, view, h, b));
+        else if (animate) gl.easeTo({...frame(point, view, h, b), duration: 900, easing: t => t});
+        else gl.jumpTo(frame(point, view, h, b));
       });
     },
     overview(route) {
