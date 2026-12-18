@@ -120,7 +120,7 @@ async function getJsonOnce(url, {signal, method = 'GET', body, timeout = SERVICE
   } finally { clearTimeout(t); signal?.removeEventListener('abort', onAbort); }
 }
 let overpassIdx = 0, overpassDownUntil = 0;
-async function overpass(query, signal) {
+export async function overpass(query, signal) {
   if (Date.now() < overpassDownUntil) throw new Error('overpass down');   // don't wait on it again for a while
   const hosts = SERVICES.overpass;
   let err;
