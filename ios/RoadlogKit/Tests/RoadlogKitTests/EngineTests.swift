@@ -143,6 +143,20 @@ final class EngineTests: XCTestCase {
         XCTAssertFalse(o.contains("depart_at"))
     }
 
+    func testPersonalEstimateLikeWebPredictTrip() {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
+        let mon8 = Date(timeIntervalSince1970: 1799053200)   // Mon 2027-01-04 08:00 UTC
+        let day = 86400.0
+        XCTAssertNil(LeaveBy.predict([PastTrip(departedAt: mon8, durationS: 600), PastTrip(departedAt: mon8, durationS: 700)], when: mon8, calendar: cal))
+        let mornings = [600.0, 660, 720, 780, 1200].enumerated().map { PastTrip(departedAt: mon8.addingTimeInterval(Double($0.offset) * day), durationS: $0.element) }
+        let evening = (0..<3).map { PastTrip(departedAt: mon8.addingTimeInterval(Double($0) * day + 10 * 3600), durationS: 2000) }
+        let p = LeaveBy.predict(mornings + evening, when: mon8, calendar: cal)!
+        XCTAssertEqual(p.scope, "same_time"); XCTAssertEqual(p.n, 5); XCTAssertEqual(p.confidence, "medium")
+        XCTAssertEqual([p.medianS, p.lowS, p.highS], [720, 660, 780])
+        let night = LeaveBy.predict(mornings + evening, when: mon8.addingTimeInterval(-6 * 3600), calendar: cal)!
+        XCTAssertEqual(night.scope, "all"); XCTAssertEqual(night.n, 8)
+    }
+
     func testWording() {
         func s(_ type: String, _ mod: String? = nil, name: String = "", ref: String = "", exit: Int? = nil, exits: String = "", dest: String = "") -> Step {
             Step(index: 0, type: type, providerType: type, modifier: mod, location: [0, 0], atM: 0, distanceM: 0, durationS: 0, name: name, ref: ref,

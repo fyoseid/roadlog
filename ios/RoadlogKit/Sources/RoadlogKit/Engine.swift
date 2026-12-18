@@ -224,7 +224,7 @@ public final class Engine {
     /// Arrive by a time (ms): plans with a traffic forecast for the first-guess departure when traffic is
     /// set up, else the plain route time. personal(departure ms, routeS) gives your own usual time or nil.
     public func leaveBy(arriveBy: Double, from origin: [Double], to destination: [Double], stops: [[Double]] = [], avoid: [String] = [],
-                        personal: (Double, Double) -> PersonalEstimate? = { _, _ in nil }) async throws -> LeavePlan {
+                        personal: @escaping @Sendable (Double, Double) -> PersonalEstimate? = { _, _ in nil }) async throws -> LeavePlan {
         let now = Self.nowMs()
         guard let first = try await routes(RouteRequest(origin: origin, destination: destination, stops: stops, alternatives: false, avoid: avoid)).routes.first
         else { throw RoutingError("no_route", "No route") }
@@ -238,5 +238,15 @@ public final class Engine {
         plan.late = (plan.latestLeaveAt ?? 0) < LeaveBy.floorMin(now)
         plan.tight = (plan.leaveAt ?? 0) < LeaveBy.floorMin(now)
         return plan
+    }
+
+    /// Leave at a time (ms): arrival estimate, with a traffic forecast for that departure when traffic
+    /// is set up and the time is at least a minute away.
+    public func arriveFrom(departAt: Double, from origin: [Double], to destination: [Double], stops: [[Double]] = [], avoid: [String] = [],
+                           personal: @escaping @Sendable (Double, Double) -> PersonalEstimate? = { _, _ in nil }) async throws -> LeavePlan {
+        let ahead = departAt - Self.nowMs() >= LeaveBy.minLeadS * 1000
+        let set = try await routes(RouteRequest(origin: origin, destination: destination, stops: stops, alternatives: false, avoid: avoid, departAt: ahead ? departAt : nil))
+        guard let r = set.routes.first else { throw RoutingError("no_route", "No route") }
+        return try LeaveBy.planArrive(departAt: departAt, routeS: r.durationS, forecast: ahead && set.departAt == departAt, personal: personal(departAt, r.durationS))
     }
 }

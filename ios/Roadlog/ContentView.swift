@@ -108,6 +108,8 @@ struct SearchBar: View {
 
 struct PreviewCard: View {
     @EnvironmentObject var model: AppModel
+    @State private var showAlong = false
+    @State private var showTime = false
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -134,7 +136,22 @@ struct PreviewCard: View {
                     Text("Your trips here: last \(Fmt.duration(h.lastS)), best \(Fmt.duration(h.bestS)), top speed \(Fmt.mph(h.topSpeedMs)) mph (\(h.count) trip\(h.count == 1 ? "" : "s"))")
                         .font(.footnote).padding(8).frame(maxWidth: .infinity, alignment: .leading).background(.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                 }
+                if !model.stops.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(model.stops.enumerated()), id: \.element.id) { i, s in
+                            HStack {
+                                Text("Stop \(i + 1): \(s.name)").font(.footnote).lineLimit(1)
+                                Spacer()
+                                Button { model.removeStop(s) } label: { Image(systemName: "minus.circle") }.accessibilityLabel("Remove stop \(s.name)")
+                            }
+                        }
+                    }
+                }
                 Toggle("Round trip (come back here)", isOn: $model.roundTrip).onChange(of: model.roundTrip) { Task { await model.plan() } }
+                HStack {
+                    Button { showAlong = true } label: { Label("Find a stop", systemImage: "fuelpump") .frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+                    Button { showTime = true } label: { Label("Plan a time", systemImage: "clock") .frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+                }
                 HStack {
                     Button { model.start() } label: { Text("Start").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).controlSize(.large)
                     Button { model.start(demo: true) } label: { Text("Demo drive") }.buttonStyle(.bordered).controlSize(.large)
@@ -142,6 +159,107 @@ struct PreviewCard: View {
             }
         }
         .padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20)).padding(.horizontal, 8)
+        .sheet(isPresented: $showAlong) { AlongSheet().environmentObject(model).presentationDetents([.medium, .large]) }
+        .sheet(isPresented: $showTime) { TimeSheet().environmentObject(model).presentationDetents([.medium, .large]) }
+    }
+}
+
+/// Find a stop along the route: places near the road ahead, with the minutes each one really adds.
+struct AlongSheet: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Picker("Looking for", selection: $model.alongCategory) {
+                        ForEach(StopCategory.allCases) { Text($0.label).tag($0) }
+                    }
+                    Button { Task { await model.findAlong() } } label: {
+                        if model.alongBusy { HStack { ProgressView(); Text("Finding places and working out detours…") } }
+                        else { Text("Search along the route") }
+                    }.disabled(model.alongBusy)
+                } footer: {
+                    Text("Up to 25 miles ahead. Minutes come from real routes with and without the stop; time spent at the stop isn't included.")
+                }
+                if let n = model.alongNote { Section { Text(n).foregroundStyle(.secondary) } }
+                if !model.alongOptions.isEmpty {
+                    Section("On the way") {
+                        ForEach(model.alongOptions) { o in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(o.name).font(.body.weight(.semibold))
+                                    Text(detail(o)).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if o.error == nil {
+                                    Button("Add") { Task { await model.addStop(o); dismiss() } }.buttonStyle(.borderedProminent)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Find a stop").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+        }
+    }
+    private func detail(_ o: AlongOption) -> String {
+        let ahead = "\(Fmt.distance(o.aheadM)) ahead"
+        guard o.error == nil, let s = o.addedS else { return ahead + " · detour time unavailable" }
+        return ahead + " · +\(max(1, Int((s / 60).rounded(.up)))) min · +\(Fmt.distance(o.addedM)) · arrive \(Fmt.clock(o.etaMs))" + (o.trafficAware ? "" : " (no live traffic)")
+    }
+}
+
+/// Plan a time: when to leave to arrive by a time, or when you'll arrive if you leave at a time.
+struct TimeSheet: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Plan", selection: $model.timeMode) { ForEach(TimeMode.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
+                    DatePicker(model.timeMode == .arriveBy ? "Arrive by" : "Leave at", selection: $model.timeDate, in: Date()...)
+                    Button { Task { await model.planTime() } } label: {
+                        if model.timeBusy { HStack { ProgressView(); Text("Working it out…") } } else { Text("Calculate") }
+                    }.disabled(model.timeBusy)
+                }
+                if let n = model.timeNote { Section { Text(n).foregroundStyle(.secondary) } }
+                if let p = model.timePlan {
+                    Section("Estimate") {
+                        if p.mode == "arrive_by" {
+                            LabeledContent("Leave by", value: day(p.leaveAt))
+                            LabeledContent("Latest on a typical day", value: day(p.latestLeaveAt))
+                        } else {
+                            LabeledContent("Typical arrival", value: day(p.arriveAt))
+                            LabeledContent("Range", value: "\(Fmt.clock(p.earliestArriveAt)) – \(Fmt.clock(p.latestArriveAt))")
+                        }
+                        LabeledContent("Drive", value: "\(Fmt.duration(p.estimate.lowS)) – \(Fmt.duration(p.estimate.highS))")
+                        Text(sources(p)).font(.footnote).foregroundStyle(.secondary)
+                        if p.late { Text("You may not make it even if you leave now.").font(.footnote).foregroundStyle(.red) }
+                        else if p.tight { Text("The safe time to leave has passed. Leave soon.").font(.footnote).foregroundStyle(.orange) }
+                    }
+                }
+            }
+            .navigationTitle("Plan a time").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+        }
+    }
+    private func day(_ ms: Double?) -> String {
+        guard let ms else { return "–" }
+        let f = DateFormatter(); f.dateStyle = .medium; f.timeStyle = .short; f.doesRelativeDateFormatting = true
+        return f.string(from: Date(timeIntervalSince1970: ms / 1000))
+    }
+    private func sources(_ p: LeavePlan) -> String {
+        let parts = p.estimate.sources.map { s -> String in
+            switch s.kind {
+            case "traffic_forecast": return "traffic forecast for that time"
+            case "your_trips": return "your \(s.n ?? 0) past trips here"
+            default: return "route time without a traffic forecast"
+            }
+        }
+        return "Based on " + parts.joined(separator: " and ") + ". An estimate, not a promise; allow extra time for stops."
     }
 }
 
