@@ -122,6 +122,13 @@ final class AppModel: ObservableObject {
         guard mode == .driving, fromDemo == isDemo, let engine else { return }
         guard let u = engine.update(fix) else { return }
         drive = u
+        if let cam = u.camera {
+            // Driving camera from the engine: closer near turns, wider at speed, heading-up with 3D tilt.
+            let center = u.state.snapped.map { CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]) } ?? CLLocationCoordinate2D(latitude: fix.lat, longitude: fix.lon)
+            withAnimation(.linear(duration: fromDemo ? 0.25 : 0.9)) {
+                camera = .camera(MapCamera(centerCoordinate: center, distance: cam.distanceM, heading: cam.bearing, pitch: cam.pitch))
+            }
+        }
         for line in u.say { speech.say(line) }
         for a in u.alerts { show("\(ReportType(rawValue: a.type)?.icon ?? "⚠️") \(a.label) reported ahead · \(Fmt.distance(a.aheadM)) · unverified"); speech.say("\(a.label) reported ahead") }
         if u.state.arrived { speech.say("You have arrived"); end(arrived: true); return }

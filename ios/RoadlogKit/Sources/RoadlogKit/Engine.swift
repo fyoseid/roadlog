@@ -19,6 +19,8 @@ public final class Engine {
         let destName: String
         let nav: Navigator
         let guide = Guidance()
+        let camera = DriveCamera()
+        let glide = Glide()
         let speed = SpeedWatch()
         let tracker: Tracker
         let reports: Reports
@@ -97,6 +99,7 @@ public final class Engine {
         guard let set = lastSet, set.routes.indices.contains(routeIndex) else { throw RoutingError("invalid", "No planned route") }
         let route = set.routes[routeIndex]
         drive = Drive(route: route, destName: destinationName, nav: try Navigator(route: route), tracker: Tracker(startT: Self.nowMs()), reports: Reports(defaults: defaults))
+        drive!.glide.setRoute(drive!.nav.route)
         return Self.slim(route)
     }
 
@@ -124,7 +127,11 @@ public final class Engine {
         let state = NavState(gps: st.gps, routeState: st.routeState, alongM: st.alongM, remainingM: st.remainingM, remainingS: st.remainingS,
                              arrived: st.arrived, reroute: st.reroute != nil, stopsPassed: st.stopsPassed, stepIndex: st.stepIndex,
                              toManeuverM: st.toManeuverM, step: step, etaMs: st.etaMs, snapped: st.snapped)
-        return DriveUpdate(state: state, say: say, limitMph: limit, over: over, alerts: alerts, summary: d.tracker.summary(now))
+        d.glide.fix(lat: f.lat, lon: f.lon, speedMps: f.speed, t: now, alongM: st.gps == "ok" && st.routeState == "on_route" ? st.alongM : nil)
+        let g0 = d.nav.route.geometry, si = min(max(0, st.segIndex), g0.count - 2)
+        let camera = d.camera.update(speedMps: f.speed, heading: f.heading, toManeuverM: st.toManeuverM, stepType: st.step?.type, modifier: st.step?.modifier,
+                                     routeBearing: Geo.bearing(g0[si], g0[si + 1]), t: now)
+        return DriveUpdate(state: state, say: say, limitMph: limit, over: over, alerts: alerts, summary: d.tracker.summary(now), camera: camera)
     }
 
     /// New route from here to the same destination, keeping the stops not yet reached and the avoid choices.
@@ -137,8 +144,12 @@ public final class Engine {
         d.route = r
         try d.nav.setRoute(r)
         d.guide.reset()
+        d.glide.setRoute(d.nav.route)
         return Self.slim(r)
     }
+
+    /// Where to draw the car at time t (ms since 1970), gliding between fixes.
+    public func carAt(_ t: Double) -> CarPosition? { drive?.glide.at(t) }
 
     @discardableResult public func endDrive() -> TripSummary? {
         defer { drive = nil }
