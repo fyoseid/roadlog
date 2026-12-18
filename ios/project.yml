@@ -12,9 +12,10 @@ targets:
   Roadlog:
     type: application
     platform: iOS
-    sources: [Roadlog]
+    sources: [Roadlog, Shared]
     dependencies:
       - package: RoadlogKit
+      - target: RoadlogWidgets
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.fyoseid.roadlog
@@ -30,5 +31,28 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIBackgroundModes: [location, audio]
+        NSSupportsLiveActivities: true
         NSLocationWhenInUseUsageDescription: "Roadlog uses your location to give turn-by-turn directions and to record your trip time and top speed."
         NSLocationAlwaysAndWhenInUseUsageDescription: "Allow Always so directions and trip recording keep working when the screen is locked during a drive. Roadlog only tracks you while a drive is running."
+  RoadlogWidgets:
+    type: app-extension
+    platform: iOS
+    sources: [RoadlogWidgets, Shared]
+    dependencies:
+      - package: RoadlogKit
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.fyoseid.roadlog.widgets
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+    info:
+      path: RoadlogWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Roadlog
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
