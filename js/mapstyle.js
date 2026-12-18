@@ -65,12 +65,12 @@ export async function roadlogStyle() {
 // Original low-glare palette. Shape, width, layer order and labels are unchanged.
 export function nightPaint(layer) {
   const id=String(layer.id||'').toLowerCase();
-  const land='#172331', water='#132c40', park='#203a34', line='#435469', text='#aebdd0', halo='#152231';
+  const land='#111317', water='#0c1824', park='#142019', line='#3a3f48', text='#b4bbc6', halo='#0d0f12';
   if(layer.type==='background')return {'background-color':land};
-  if(layer.type==='fill')return {'fill-color':/water/.test(id)?water:/park|wood|grass|forest/.test(id)?park:/building/.test(id)?'#2a3c4e':/residential/.test(id)?'#1d2b39':land,
-    ...(layer.paint?.['fill-outline-color']!=null?{'fill-outline-color':'#384a5d'}:{})};
-  if(layer.type==='line')return {'line-color':/water/.test(id)?'#294c63':/motorway/.test(id)?(/cas|tunnel/.test(id)?'#725a3c':'#b79a64'):/rail/.test(id)?'#3a4655':/cas|boundary/.test(id)?'#2d3d50':line};
-  if(layer.type==='symbol'&&layer.layout?.['text-field'])return {'text-color':/water/.test(id)?'#82a9c0':text,'text-halo-color':halo};
+  if(layer.type==='fill')return {'fill-color':/water/.test(id)?water:/park|wood|grass|forest/.test(id)?park:/building/.test(id)?'#1e2228':/residential/.test(id)?'#15181c':land,
+    ...(layer.paint?.['fill-outline-color']!=null?{'fill-outline-color':'#2a2f37'}:{})};
+  if(layer.type==='line')return {'line-color':/water/.test(id)?'#1d3a50':/motorway/.test(id)?(/cas|tunnel/.test(id)?'#5e4b30':'#a88a55'):/rail/.test(id)?'#2c3139':/cas|boundary/.test(id)?'#23272e':line};
+  if(layer.type==='symbol'&&layer.layout?.['text-field'])return {'text-color':/water/.test(id)?'#7d9db5':text,'text-halo-color':halo};
   return {};
 }
 // Restore original paint values exactly when returning to day; null resets defaults.

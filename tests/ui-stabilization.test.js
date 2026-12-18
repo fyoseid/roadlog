@@ -521,7 +521,7 @@ test('map removes stale congestion without removing navigation geometry and rest
    const hasColor=color=>[...active].some(x=>x.opts.color===color);
    assert.equal(hasColor('#d94e34'),true);
    mv.setTrafficPresentation(route,false,10);
-   assert.equal(hasColor('#d94e34'),false);assert.equal(hasColor('#3677f5'),true);
+   assert.equal(hasColor('#d94e34'),false);assert.equal(hasColor('#2f6fed'),true);
    mv.setProgress(route,0,[39.0001,-94],10);
    assert.equal(hasColor('#d94e34'),false);
    mv.setTrafficPresentation(route,true,10);
@@ -720,12 +720,12 @@ test('drive startup reuses the selected map paths, removes alternatives and demo
    const coords=[[39,-94],[39.001,-94]],r={geometry:coords,coords,cum:[0,100],trafficAware:true,traffic:[{level:'heavy',fromM:0,toM:100}]};
    const other=[[39,-94],[39.001,-94.001]],alt={...r,geometry:other,coords:other};
    mv.drawRoutes([alt,r],1,()=>{});
-   const casing=[...active].find(x=>x.opts.color==='#193d80'), line=[...active].find(x=>x.opts.color==='#8a97a7');
+   const casing=[...active].find(x=>x.opts.color==='#0b1f4d'), line=[...active].find(x=>x.opts.color==='#8a97a7');
    const before=created;
    mv.beginDrive(r,false);
    assert.equal(created,before,'no replacement polylines at demo startup');
    assert.equal(active.size,3,'only raster, casing and selected route remain');
-   assert.ok(active.has(casing));assert.ok(active.has(line));assert.equal(line.opts.color,'#3677f5');
+   assert.ok(active.has(casing));assert.ok(active.has(line));assert.equal(line.opts.color,'#2f6fed');
    mv.setProgress(r,0,[39.0005,-94],50);
    assert.deepEqual(line.points,[[39.0005,-94],[39.001,-94]]);
    mv.beginDrive(r,false);
@@ -737,7 +737,7 @@ test('drive startup reuses the selected map paths, removes alternatives and demo
    assert.ok([...active].some(x=>x.opts.color==='#d94e34'));
    mv.drawRoutes([r],0,()=>{});
    mv.beginDrive(alt,false);
-   assert.ok([...active].some(x=>x.opts.color==='#3677f5'&&x.points===alt.coords));
+   assert.ok([...active].some(x=>x.opts.color==='#2f6fed'&&x.points===alt.coords));
  } finally{globalThis.L=oldL;globalThis.window=oldWindow;}
 });
 
