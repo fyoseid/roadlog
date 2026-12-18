@@ -1513,6 +1513,70 @@ var RoadlogEngine = (() => {
     return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
   }
 
+  // js/nav/camera.js
+  var finite3 = Number.isFinite;
+  var clamp3 = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  var CAMERA = Object.freeze({
+    slowMs: 8,
+    // ~18 mph and slower: closest zoom
+    fastMs: 32,
+    // ~72 mph and faster: widest zoom
+    nearZoom: 17,
+    farZoom: 14,
+    turnZoom: 17.5,
+    // zoom at a turn
+    turnNearM: 150,
+    // fully zoomed in this close to a turn (at least)
+    turnLeadS: 12,
+    // ...or this many seconds before it at speed
+    headingMinMs: 2,
+    // below this the phone's heading is noise: keep the last one
+    zoomRate: 0.5,
+    // most zoom change per second, so it never jumps
+    pitchDrive: 45,
+    pitchFast: 30,
+    pitchTurn: 55
+  });
+  var QUIET = /* @__PURE__ */ new Set(["depart", "continue", "arrive"]);
+  function cameraTarget({ speedMps, toManeuverM, stepType, modifier } = {}, c = CAMERA) {
+    const v = finite3(speedMps) && speedMps > 0 ? speedMps : 0;
+    const t = clamp3((v - c.slowMs) / (c.fastMs - c.slowMs), 0, 1);
+    let zoom = c.nearZoom + (c.farZoom - c.nearZoom) * t;
+    let pitch = c.pitchDrive + (c.pitchFast - c.pitchDrive) * t;
+    const turn = !QUIET.has(stepType) || stepType === "continue" && /left|right|uturn/.test(modifier || "");
+    if (turn && finite3(toManeuverM) && toManeuverM >= 0) {
+      const near2 = Math.max(c.turnNearM, v * c.turnLeadS);
+      const far = near2 * 2.5;
+      const k = toManeuverM <= near2 ? 1 : toManeuverM >= far ? 0 : (far - toManeuverM) / (far - near2);
+      zoom += (c.turnZoom - zoom) * k;
+      pitch += (c.pitchTurn - pitch) * k;
+    }
+    return { zoom, pitch };
+  }
+  function createCamera(c = CAMERA) {
+    let zoom = null, bearing2 = null, lastT = null;
+    return {
+      // nav: {speedMps, heading, toManeuverM, stepType, modifier, routeBearing, t (ms)}
+      update(nav = {}) {
+        const target = cameraTarget(nav, c);
+        const t = finite3(nav.t) ? nav.t : lastT;
+        const dt = lastT != null && t != null ? clamp3((t - lastT) / 1e3, 0, 5) : null;
+        if (zoom == null || dt == null) zoom = target.zoom;
+        else zoom += clamp3(target.zoom - zoom, -c.zoomRate * dt, c.zoomRate * dt);
+        const moving = finite3(nav.speedMps) && nav.speedMps >= c.headingMinMs;
+        if (moving && finite3(nav.heading)) bearing2 = (nav.heading % 360 + 360) % 360;
+        else if (bearing2 == null && finite3(nav.routeBearing)) bearing2 = (nav.routeBearing % 360 + 360) % 360;
+        if (t != null) lastT = t;
+        return { zoom: Math.round(zoom * 1e3) / 1e3, bearing: bearing2 == null ? 0 : Math.round(bearing2 * 10) / 10, pitch: Math.round(target.pitch * 10) / 10 };
+      },
+      reset() {
+        zoom = null;
+        bearing2 = null;
+        lastT = null;
+      }
+    };
+  }
+
   // ios/engine/entry.js
   var version = 1;
   var drive = null;
@@ -1537,7 +1601,7 @@ var RoadlogEngine = (() => {
   function startDrive(routeIndex = 0, destName = "") {
     const route3 = lastSet?.routes?.[routeIndex];
     if (!route3) throw new Error("No planned route");
-    drive = { route: route3, destName, nav: createNavigator(route3, NAV), guide: createGuidance(), speed: createSpeedWatch(), gap: createGapEstimator(), tracker: createTracker(Date.now()), reports: createReports(), alerted: /* @__PURE__ */ new Set() };
+    drive = { route: route3, destName, nav: createNavigator(route3, NAV), guide: createGuidance(), speed: createSpeedWatch(), gap: createGapEstimator(), tracker: createTracker(Date.now()), reports: createReports(), alerted: /* @__PURE__ */ new Set(), camera: createCamera() };
     return slim(route3);
   }
   function update(fix) {
@@ -1557,7 +1621,18 @@ var RoadlogEngine = (() => {
       alerts.push({ type: report.type, label: REPORT_TYPES[report.type].label, aheadM: Math.round(aheadM) });
       break;
     }
+    const g0 = drive.nav.route.geometry, si = Math.min(Math.max(0, st.segIndex ?? 0), g0.length - 2);
+    const camera = drive.camera.update({
+      speedMps: fix?.speed,
+      heading: fix?.heading,
+      toManeuverM: st.toManeuverM,
+      stepType: st.step?.type,
+      modifier: st.step?.modifier,
+      routeBearing: bearing(g0[si], g0[si + 1]),
+      t: now
+    });
     return {
+      camera,
       state: {
         gps: st.gps,
         routeState: st.routeState,

@@ -13,6 +13,8 @@ import {createRerouteGate, rerouteDecision, remainingStops} from '../../js/rerou
 import {createTracker} from '../../js/tracker.js';
 import * as stats from '../../js/stats.js';
 import {createReports, reportsAhead, REPORT_TYPES, ageText} from '../../js/reports.js';
+import {createCamera} from '../../js/nav/camera.js';
+import {bearing} from '../../js/geo.js';
 
 export const version = 1;
 export {NAV, SERVICES, routing, createNavigator, createGuidance, createSpeedWatch, createGapEstimator, routeLimitAt,
@@ -38,7 +40,7 @@ export async function planRoutes(from, to, opts = {}) {
 export function startDrive(routeIndex = 0, destName = '') {
   const route = lastSet?.routes?.[routeIndex];
   if (!route) throw new Error('No planned route');
-  drive = {route, destName, nav: createNavigator(route, NAV), guide: createGuidance(), speed: createSpeedWatch(), gap: createGapEstimator(), tracker: createTracker(Date.now()), reports: createReports(), alerted: new Set()};
+  drive = {route, destName, nav: createNavigator(route, NAV), guide: createGuidance(), speed: createSpeedWatch(), gap: createGapEstimator(), tracker: createTracker(Date.now()), reports: createReports(), alerted: new Set(), camera: createCamera()};
   return slim(route);
 }
 
@@ -58,7 +60,10 @@ export function update(fix) {
     if (drive.alerted.has(report.id)) continue; drive.alerted.add(report.id);
     alerts.push({type: report.type, label: REPORT_TYPES[report.type].label, aheadM: Math.round(aheadM)}); break;
   }
-  return {state: {gps: st.gps, routeState: st.routeState, alongM: st.alongM, remainingM: st.remainingM, remainingS: st.remainingS, arrived: !!st.arrived, reroute: !!st.reroute, stopsPassed: st.stopsPassed ?? 0,
+  const g0 = drive.nav.route.geometry, si = Math.min(Math.max(0, st.segIndex ?? 0), g0.length - 2);
+  const camera = drive.camera.update({speedMps: fix?.speed, heading: fix?.heading, toManeuverM: st.toManeuverM, stepType: st.step?.type, modifier: st.step?.modifier,
+    routeBearing: bearing(g0[si], g0[si + 1]), t: now});
+  return {camera, state: {gps: st.gps, routeState: st.routeState, alongM: st.alongM, remainingM: st.remainingM, remainingS: st.remainingS, arrived: !!st.arrived, reroute: !!st.reroute, stopsPassed: st.stopsPassed ?? 0,
       stepIndex: st.stepIndex, toManeuverM: st.toManeuverM, step: st.step ? {type: st.step.type, modifier: st.step.modifier, name: st.step.name, lanes: st.step.lanes || null, text: routing.stepText(st.step, drive.destName)} : null, etaMs: st.etaMs, snapped: st.snapped || null},
     say: cues, limitMph: limit ?? null, over: !!over, alerts, summary: drive.tracker.summary(now)};
 }

@@ -19,6 +19,7 @@ public final class Engine {
         let destName: String
         let nav: Navigator
         let guide = Guidance()
+        let camera = DriveCamera()
         let speed = SpeedWatch()
         let tracker: Tracker
         let reports: Reports
@@ -124,7 +125,10 @@ public final class Engine {
         let state = NavState(gps: st.gps, routeState: st.routeState, alongM: st.alongM, remainingM: st.remainingM, remainingS: st.remainingS,
                              arrived: st.arrived, reroute: st.reroute != nil, stopsPassed: st.stopsPassed, stepIndex: st.stepIndex,
                              toManeuverM: st.toManeuverM, step: step, etaMs: st.etaMs, snapped: st.snapped)
-        return DriveUpdate(state: state, say: say, limitMph: limit, over: over, alerts: alerts, summary: d.tracker.summary(now))
+        let g0 = d.nav.route.geometry, si = min(max(0, st.segIndex), g0.count - 2)
+        let camera = d.camera.update(speedMps: f.speed, heading: f.heading, toManeuverM: st.toManeuverM, stepType: st.step?.type, modifier: st.step?.modifier,
+                                     routeBearing: Geo.bearing(g0[si], g0[si + 1]), t: now)
+        return DriveUpdate(state: state, say: say, limitMph: limit, over: over, alerts: alerts, summary: d.tracker.summary(now), camera: camera)
     }
 
     /// New route from here to the same destination, keeping the stops not yet reached and the avoid choices.

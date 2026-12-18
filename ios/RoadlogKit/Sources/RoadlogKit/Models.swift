@@ -80,6 +80,15 @@ public struct TripSummary: Codable, Equatable, Sendable {
     public var rejected: [String: Int] = [:]
 }
 
+/// Where the driving map should look: web-style zoom level, heading-up bearing (degrees) and 3D tilt (degrees).
+public struct CameraView: Codable, Equatable, Sendable {
+    public let zoom: Double
+    public let bearing: Double
+    public let pitch: Double
+    /// MapKit camera distance in metres for this zoom level.
+    public var distanceM: Double { 156_543.0 * 400 / pow(2, zoom) }
+}
+
 public struct DriveUpdate: Codable, Sendable {
     public let state: NavState
     /// Lines to speak now, in order.
@@ -88,6 +97,7 @@ public struct DriveUpdate: Codable, Sendable {
     public let over: Bool
     public let alerts: [ReportAlert]
     public let summary: TripSummary
+    public var camera: CameraView? = nil
 }
 
 public struct Fix: Sendable {
