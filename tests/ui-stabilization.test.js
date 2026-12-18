@@ -528,3 +528,19 @@ test('map removes stale congestion without removing navigation geometry and rest
    assert.equal(hasColor('#d94e34'),true);assert.equal(hasColor('#8a97a7'),true);
  }finally{globalThis.L=oldL;globalThis.window=oldWindow;}
 });
+
+import {reportInteractionMode, reportCanCommit} from '../js/ui.js';
+test('report role requires passenger during navigation and fresh observed movement',()=>{
+ assert.equal(reportInteractionMode({},null),'passenger');
+ assert.equal(reportInteractionMode({}, {speed:0}),'passenger');
+ assert.equal(reportInteractionMode(null, {speed:1}),'passenger');
+ assert.equal(reportInteractionMode(null, {speed:0}),'parked-or-passenger');
+ assert.equal(reportInteractionMode(null,null),'parked-or-passenger');
+ assert.equal(reportInteractionMode({demo:true},{speed:0}),'demo');
+});
+test('report and vote role acknowledgement is per interaction and invalidated by changing mode',()=>{
+ const ready={mode:'passenger',acknowledgedMode:'passenger',acknowledged:true,selected:'crash'};
+ assert.equal(reportCanCommit(ready),true);
+ for(const change of [{mode:'parked-or-passenger'},{mode:'demo',acknowledgedMode:'demo'},{acknowledged:false},{acknowledgedMode:''},{selected:null},{selected:''}]) assert.equal(reportCanCommit({...ready,...change}),false);
+ assert.equal(reportCanCommit({...ready,mode:'parked-or-passenger',acknowledgedMode:'parked-or-passenger'}),true);
+});
