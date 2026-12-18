@@ -131,3 +131,18 @@ test('after a refresh the arrival estimate uses the fresh traffic time', () => {
   assert.ok(Math.abs(b.remainingS - 400) < 20, 'after: fresh time scaled ' + b.remainingS);
   nav.setRoute({...r, liveTraffic: undefined});   // a new route starts from its own time again
 });
+
+test('departAt asks Mapbox for a forecast (depart_at, UTC); OSRM ignores it and the set says so', async () => {
+  const when = Date.UTC(2027, 0, 4, 14, 35, 20);
+  await withToken(() => net(() => ok({code: 'Ok', routes: [mapboxRaw()]}), async calls => {
+    const set = await providerRoute({origin: A, destination: B, departAt: when});
+    assert.match(calls[0], /&depart_at=2027-01-04T14:35:20Z&/);
+    assert.equal(set.departAt, when);
+    const now = await providerRoute({origin: A, destination: B});
+    assert.doesNotMatch(calls[1], /depart_at/); assert.equal(now.departAt, undefined);
+  }));
+  await net(() => ok({code: 'Ok', routes: [osrmRaw]}), async calls => {
+    const set = await providerRoute({origin: A, destination: B, departAt: when});
+    assert.doesNotMatch(calls[0], /depart_at/); assert.equal(set.departAt, undefined);
+  });
+});

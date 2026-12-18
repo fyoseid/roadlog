@@ -180,7 +180,7 @@ public enum Provider {
     }
 
     /// Request URL, same as routeFrom() builds.
-    static func url(kind: String, origin: [Double], destination: [Double], stops: [[Double]], alternatives: Bool, heading: Double?, avoid: [String]) -> URL? {
+    static func url(kind: String, origin: [Double], destination: [Double], stops: [[Double]], alternatives: Bool, heading: Double?, avoid: [String], departAt: Double? = nil) -> URL? {
         let maxRoutes = max(1, min(3, NavConfig().maxAlternatives))
         let coords = ([origin] + stops + [destination]).map { "\(fmt($0[1])),\(fmt($0[0]))" }.joined(separator: ";")
         var headingParam = ""
@@ -192,12 +192,19 @@ public enum Provider {
         if kind == "mapbox" {
             let token = Config.mapboxToken.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+"))) ?? ""
             s = "\(Config.mapboxDirections)\(coords)?overview=full&geometries=geojson&steps=true&alternatives=\(alternatives)&annotations=congestion,duration,maxspeed"
-                + (avoid.isEmpty ? "" : "&exclude=\(avoid.joined(separator: ","))") + headingParam + "&access_token=\(token)"
+                + (avoid.isEmpty ? "" : "&exclude=\(avoid.joined(separator: ","))") + headingParam + departParam(departAt) + "&access_token=\(token)"
         } else {
             let alt = alternatives ? String(max(0, maxRoutes - 1)) : "false"
             s = "\(Config.osrmRouter)\(coords)?overview=full&geometries=geojson&steps=true&alternatives=\(alt)\(headingParam)"
         }
         return URL(string: s)
+    }
+    /// &depart_at=YYYY-MM-DDThh:mm:ssZ (UTC) for a traffic forecast at that departure (ms since 1970).
+    static func departParam(_ t: Double?) -> String {
+        guard let t, t.isFinite else { return "" }
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        return "&depart_at=" + f.string(from: Date(timeIntervalSince1970: (t / 1000).rounded(.down))) + "Z"
     }
     /// JS number-to-string for coordinates (shortest round-trip form).
     static func fmt(_ d: Double) -> String {
@@ -248,8 +255,10 @@ public struct RouteRequest: Sendable {
     public var alternatives = true
     public var heading: Double? = nil
     public var avoid: [String] = []
-    public init(origin: [Double], destination: [Double], stops: [[Double]] = [], alternatives: Bool = true, heading: Double? = nil, avoid: [String] = []) {
-        self.origin = origin; self.destination = destination; self.stops = stops; self.alternatives = alternatives; self.heading = heading; self.avoid = avoid
+    /// Ask Mapbox for a traffic forecast for this departure (ms since 1970). OSRM ignores it.
+    public var departAt: Double? = nil
+    public init(origin: [Double], destination: [Double], stops: [[Double]] = [], alternatives: Bool = true, heading: Double? = nil, avoid: [String] = [], departAt: Double? = nil) {
+        self.origin = origin; self.destination = destination; self.stops = stops; self.alternatives = alternatives; self.heading = heading; self.avoid = avoid; self.departAt = departAt
     }
 }
 
@@ -270,7 +279,8 @@ public struct RoutingClient: Sendable {
         let alternatives = q.stops.isEmpty ? q.alternatives : false
         let maxRoutes = max(1, min(3, NavConfig().maxAlternatives))
         let applied = kind == "mapbox" ? avoid : []
-        guard let url = Provider.url(kind: kind, origin: q.origin, destination: q.destination, stops: q.stops, alternatives: alternatives, heading: q.heading, avoid: applied)
+        let forecastAt = kind == "mapbox" ? q.departAt.flatMap { $0.isFinite ? $0 : nil } : nil
+        guard let url = Provider.url(kind: kind, origin: q.origin, destination: q.destination, stops: q.stops, alternatives: alternatives, heading: q.heading, avoid: applied, departAt: forecastAt)
         else { throw RoutingError("invalid", "Could not build the routing address") }
         var req = URLRequest(url: url)
         req.timeoutInterval = kind == "mapbox" ? Config.mapboxTimeoutS : Config.timeoutS
@@ -286,8 +296,10 @@ public struct RoutingClient: Sendable {
         }
         catch { throw RoutingError("network", "Could not reach the routing service") }
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 200
-        return try Provider.parse(kind: kind, status: status, data: data, maxRoutes: maxRoutes, alternatives: alternatives,
-                                  origin: q.origin, destination: q.destination, stops: q.stops, avoid: avoid)
+        var set = try Provider.parse(kind: kind, status: status, data: data, maxRoutes: maxRoutes, alternatives: alternatives,
+                                     origin: q.origin, destination: q.destination, stops: q.stops, avoid: avoid)
+        set.departAt = forecastAt
+        return set
     }
 
     public func route(_ q: RouteRequest) async throws -> RouteSet {

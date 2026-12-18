@@ -133,6 +133,16 @@ final class EngineTests: XCTestCase {
         }
     }
 
+    func testDepartAtAsksMapboxForAForecast() {
+        XCTAssertEqual(Provider.departParam(1799073320000), "&depart_at=2027-01-04T14:35:20Z")
+        XCTAssertEqual(Provider.departParam(nil), "")
+        let saved = Config.mapboxToken; Config.mapboxToken = "pk.test"; defer { Config.mapboxToken = saved }
+        let u = Provider.url(kind: "mapbox", origin: [39, -94], destination: [39.1, -94], stops: [], alternatives: false, heading: nil, avoid: [], departAt: 1799073320000)!.absoluteString
+        XCTAssertTrue(u.contains("&depart_at=2027-01-04T14:35:20Z&access_token="), u)
+        let o = Provider.url(kind: "osrm", origin: [39, -94], destination: [39.1, -94], stops: [], alternatives: false, heading: nil, avoid: [], departAt: 1799073320000)!.absoluteString
+        XCTAssertFalse(o.contains("depart_at"))
+    }
+
     func testWording() {
         func s(_ type: String, _ mod: String? = nil, name: String = "", ref: String = "", exit: Int? = nil, exits: String = "", dest: String = "") -> Step {
             Step(index: 0, type: type, providerType: type, modifier: mod, location: [0, 0], atM: 0, distanceM: 0, durationS: 0, name: name, ref: ref,
