@@ -548,6 +548,7 @@ var RoadlogEngine = (() => {
       if (e instanceof TypeError || e.code === "aborted" || e.code === "no_route") throw e;
       const set = await routeFrom("osrm", opts);
       set.trafficError = e.code || "error";
+      for (const r of set.routes) r.trafficError = set.trafficError;
       return set;
     }
   }

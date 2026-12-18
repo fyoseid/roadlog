@@ -226,7 +226,7 @@ export function trafficAgeLabel(age) {
   return age<60000?'under 1 min old':Math.floor(age/60000)+' min old';
 }
 export function trafficPreview(route,ageMs=0) {
-  if(!route?.trafficAware) return '<p class="fine">Estimate without live traffic.</p>';
+  if(!route?.trafficAware) return '<p class="fine">Estimate without live traffic'+(route?.trafficError?' ('+trafficErrorText(route.trafficError)+')':'')+'.</p>';
   if(!trafficFresh(ageMs))return `<p class="fine traffic-stale">Traffic data ${trafficAgeLabel(ageMs)}. ETA is an older estimate; current delay unavailable.</p>`;
   const typical=Number.isFinite(route.durationTypicalS)?' · Typical '+f.dur(route.durationTypicalS):'';
   const totalMin=previewMinutes(route.duration ?? route.durationS), typicalMin=previewMinutes(route.durationTypicalS);
@@ -252,9 +252,14 @@ export function trafficAheadText(segments) {
   if(!run)return '';
   return (run.level==='heavy'?'Heavy':'Severe')+' traffic '+(run.fromM<25?'ahead now':'in '+f.dist(run.fromM,true));
 }
+// Why live traffic is missing, in plain words (provider error codes from js/nav/provider.js).
+export function trafficErrorText(code) {
+  return ({unauthorized:'Mapbox rejected the key for this page',rate_limited:'Mapbox request limit reached',
+    timeout:'Mapbox took too long',network:"couldn't reach Mapbox",bad_response:'Mapbox sent an error'})[code]||'Mapbox error';
+}
 export function drivingTrafficView({route,state,data,demo=false,ageMs=null,ready=false}={}) {
   if(demo||!route)return {label:'',legend:'',colors:false};
-  if(!route.trafficAware)return {label:'Traffic unavailable · ETA without live traffic',legend:'',colors:false};
+  if(!route.trafficAware)return {label:'Traffic unavailable'+(route.trafficError?' ('+trafficErrorText(route.trafficError)+')':'')+' · ETA without live traffic',legend:'',colors:false};
   if(!trafficFresh(ageMs))return {label:'Traffic data '+trafficAgeLabel(ageMs)+' · ETA is an older estimate',legend:'',colors:false};
   const legend=trafficLegend(route,state?.alongM);
   if(!ready||!data?.available)return {label:'Traffic position paused · map data '+trafficAgeLabel(ageMs),legend,colors:true};
