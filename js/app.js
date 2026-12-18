@@ -71,6 +71,7 @@ const supportsStops = typeof rerouteEngine.remainingStops === 'function';
 const supportsAvoid = Array.isArray(provider.AVOID_TYPES);
 let plannedAvoid = supportsAvoid ? ui.readAvoid() : [];
 let drive = null;       // the trip in progress
+let driveStop=null;
 /* ---------- hazard and police reports (Phase 3D, on this phone only) ---------- */
 const reports = createReports();
 function drawReports() {
@@ -213,13 +214,18 @@ let follow = true, gpsDenied = false, firstFix = true, wakeLock = null, mini = n
 let toastT;
 function toast(msg, ms = 3500) { const t = $('toast'); t.textContent = msg; t.classList.remove('hide'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hide'), ms); }
 let sheetOpen = null;
-function sheet(id) { if(id!=='preview')resetPlanner(); if(id!==sheetOpen) { if(id) $(id).classList.remove('expanded','collapsed'); sheetOpen=id; } for (const s of ['preview', 'trips', 'report', 'list']) show(s, s === id); if (id !== 'list') show('areabtn', false); placeFabs(); }
+function sheet(id, {layout=true}={}) { if(id!=='preview')resetPlanner(); if(id!==sheetOpen) { if(id) $(id).classList.remove('expanded','collapsed'); sheetOpen=id; } for (const s of ['preview', 'trips', 'report', 'list']) show(s, s === id); if (id !== 'list') show('areabtn', false); if(layout)placeFabs(); }
 function placeFabs() {
+  syncDriveStop();
   syncReportSafety();
   const open = ['preview', 'trips', 'report', 'list'].find(s => !$(s).classList.contains('hide'));
   const h = open ? $(open).offsetHeight : 0;
   show('fabs', !drive && h < innerHeight * 0.6); // a tall sheet covers the buttons, so hide them
   $('fabs').style.bottom = open ? (h + 14) + 'px' : '';
+  const showLegend=open==='preview' && !!route?.routeSigns?.length && h<innerHeight*.65;
+  const reportLayout=ui.reportFabLayout({driving:!!drive,sheetHeight:h,viewportHeight:innerHeight,showLegend});
+  show('reportfab',reportLayout.visible);
+  $('reportfab').style.bottom=reportLayout.bottom;
   if(drive) {
     $('road-sign-legend').style.bottom='';
     const navH=$('navbar').offsetHeight;
@@ -228,12 +234,18 @@ function placeFabs() {
     $('compass').style.top='calc(var(--sat) + '+(bannerH+24)+'px)';
   } else {
     $('compass').style.top='calc(var(--sat) + 84px)';
-    show('road-sign-legend',open==='preview' && !!route?.routeSigns?.length && h<innerHeight*.65);
-    $('road-sign-legend').style.bottom=(h+12)+'px';
+    show('road-sign-legend',showLegend);
+    $('road-sign-legend').style.bottom=reportLayout.legendBottom;
   }
 }
 window.addEventListener('resize', placeFabs);
-installSheetGestures(['preview','trips','report','list'].map($),placeFabs);
+const sheets=['preview','trips','report','list'].map($);
+installSheetGestures(sheets,placeFabs);
+// Planner results, fonts and traffic text can resize a sheet without a window resize.
+if(typeof ResizeObserver==='function'){
+  const observer=new ResizeObserver(()=>{if(sheetOpen&&!drive)placeFabs();});
+  for(const el of sheets)observer.observe(el);
+}
 
 /* ---------- Upcoming turns: display only; navigation engine remains authoritative ---------- */
 let turnsOpen=false, renderedTurnList='';
@@ -691,6 +703,9 @@ async function startDrive(demo) {
   const origin = {lat: +routeOrigin.ll[0].toFixed(5), lon: +routeOrigin.ll[1].toFixed(5), label: demo ? 'Demo start' : 'Your location'};
   drive = {demo, sim, hist, destination, roundTrip:plannedRoundTrip, session: createSession({kind, route, dest:destination, origin, clock}), route, gate: createRerouteGate({demo}),
     camera: createDriveCamera(), nav: createNavigator(route, NAV), guide: createSpokenGuidance({voice}), gps: null, gotFix: false, arriveHits: 0, watch: null};
+  // Close and cancel the planner before touching the map. The first fix/watchdog
+  // lays out the finished driving HUD; avoid measuring the old preview in between.
+  sheet(null,{layout:false}); show('results', false);
   syncReportSafety();
   const owner=drive;
   drive.glide=createDriveGlide({draw:point=>mv.moveMe(point),active:()=>drive===owner&&document.visibilityState!=='hidden'});
@@ -699,9 +714,8 @@ async function startDrive(demo) {
   drive.latestFix=null; drive.latestState=null; drive.trafficAt=routeSet?.requestedAt??null;
   // Traffic is optional; initialize again if a later reroute recovers from OSRM.
   ui.ensureTrafficMonitor(drive, () => drive===owner);
-  mv.setDest(destination); mv.setStops([]); mv.drawRoute(route,!demo); // only the chosen route while driving
-  mv.setTrafficPresentation(route,!demo&&ui.trafficFresh(ui.trafficDataAge(route,null,drive.trafficAt)));
-  sheet(null); show('results', false);
+  mv.setDest(destination); mv.setStops([]);
+  mv.beginDrive(route,!demo&&ui.trafficFresh(ui.trafficDataAge(route,null,drive.trafficAt)));
   document.body.classList.add('driving');
   show('top', false); show('fabs', false); show('banner', true); show('navbar', true); showRouteInfo('', route); show('mute', true); renderMute();
   follow = true; show('recenter', false);
@@ -759,6 +773,7 @@ function onDriveFix(fix) {
   if (st.gps === 'ok') drive.gotFix = true;
   setGps(st.gps);
   drive.latestFix=fix; drive.latestState=st; drive.latestStateRoute=drive.route;
+  drive.stopFixAccepted=st.fixAccepted;
   const reliable=st.fixAccepted && st.gps==='ok';
   if(reliable && Number.isFinite(fix.lat)&&Number.isFinite(fix.lon)) {
     updateCompass(fix,live.heading);
@@ -775,7 +790,10 @@ function onDriveFix(fix) {
   mv.setMe(displayPoint, null, live.heading);
   if(st.routeState==='on_route') {
     let lo=0,hi=r.cum.length-1;while(hi-lo>1){const mid=(lo+hi)>>1;if(r.cum[mid]<=st.alongM)lo=mid;else hi=mid;}
-    mv.setProgress(r,lo,pointAt(r,st.alongM),st.alongM);
+    if(st.alongM>0 || drive.progressDrawn) {
+      mv.setProgress(r,lo,pointAt(r,st.alongM),st.alongM);
+      drive.progressDrawn=true;
+    }
   }
   const zoom = drive.camera.update(st, fix, live, r, performance.now());
   drive.cameraPoint = displayPoint;
@@ -800,12 +818,102 @@ function onDriveFix(fix) {
   refreshTurns(drive,st,model);
   placeFabs();
 }
+// Parked-only stop insertion. Keep the original trip active until a validated
+// route is explicitly accepted; abort on movement, GPS loss, route change or close.
+const remainingDriveStops=d=>rerouteEngine.remainingStops(d.route,d.latestState);
+function stopAvailable(d) {
+  if(!plannerUI.driveStopReady(d,Date.now())||document.hidden)return false;
+  const stops=remainingDriveStops(d);
+  return stops.length<8 && (!d.roundTrip||stops.length>0);
+}
+function closeDriveStop() {
+  driveStop?.ctl?.abort();driveStop=null;
+  if($('driveStopDialog').open)$('driveStopDialog').close();
+}
+function stopContextValid(p) {
+  const d=p?.d;
+  return !!p && driveStop===p && drive===d && d.route===p.original && stopAvailable(d) &&
+    $('driveStopDialog').open && $('driveStopAck').checked &&
+    (!p.from || (Date.now()-p.at>=0 && Date.now()-p.at<=120000 &&
+      hav(p.from,[d.latestFix.lat,d.latestFix.lon])<=30 &&
+      Math.abs(d.latestState.alongM-p.fromM)<=30 &&
+      ui.sameStops(p.remaining,remainingDriveStops(d))));
+}
+function syncDriveStop() {
+  show('driveStopButton',!!drive&&!drive.demo);
+  $('driveStopButton').disabled=!stopAvailable(drive);
+  if(driveStop && (!stopAvailable(drive)||drive!==driveStop.d||drive.route!==driveStop.original ||
+      (driveStop.from&&!stopContextValid(driveStop))))closeDriveStop();
+}
+$('driveStopButton').addEventListener('click',()=>{
+  if(!stopAvailable(drive)||driveStop)return;
+  clearTrafficOffer(drive,true);
+  driveStop={d:drive,original:drive.route};
+  $('driveStopAck').checked=false;$('driveStopSearch').disabled=true;
+  $('driveStopCategory').innerHTML=search.CATEGORIES.map(c=>'<option value="'+f.esc(c.id)+'">'+f.esc(c.label)+'</option>').join('');
+  $('driveStopResults').replaceChildren();$('driveStopDialog').showModal();
+});
+$('driveStopDialog').addEventListener('close',()=>{if(!$('driveStopDialog').open)closeDriveStop();});
+$('driveStopClose').addEventListener('click',closeDriveStop);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)closeDriveStop();});
+function resetDriveStopSearch() {
+  if(!driveStop)return;
+  const {d,original}=driveStop;driveStop.ctl?.abort();driveStop={d,original};
+  $('driveStopResults').replaceChildren();$('driveStopSearch').disabled=!$('driveStopAck').checked;
+}
+$('driveStopAck').addEventListener('change',resetDriveStopSearch);
+$('driveStopCategory').addEventListener('change',resetDriveStopSearch);
+$('driveStopSearch').addEventListener('click',async()=>{
+  const p=driveStop;
+  if(!stopContextValid(p)||p.loading)return;
+  const d=p.d, fix=d.latestFix;
+  p.ctl?.abort();const ctl=p.ctl=new AbortController();
+  Object.assign(p,{from:[fix.lat,fix.lon],fromM:d.latestState.alongM,remaining:remainingDriveStops(d),at:Date.now(),loading:true,results:[],sets:new Map()});
+  const avoid=ui.normalizeAvoid(d.route.avoidRequested), destination=[d.destination.lat,d.destination.lon];
+  const valid=()=>stopContextValid(p)&&p.ctl===ctl&&!ctl.signal.aborted;
+  $('driveStopSearch').disabled=true;$('driveStopResults').textContent='Finding places and calculating detours…';
+  try {
+    const cat=search.CATEGORIES.find(c=>c.id===$('driveStopCategory').value);
+    const raw=await search.searchCorridor(cat,corridor(p.original,p.fromM),ALONG.bufferM,ctl.signal);
+    if(!valid())return;
+    const candidates=placesAlong(p.original,raw,p.fromM).filter(r=>plannerUI.driveStopPlan(p.original,p.fromM,r,p.remaining,d.roundTrip));
+    let baselineProvider=null;
+    const compare=async opts=>{
+      if(!valid())throw Object.assign(new Error('Stale stop search'),{code:'aborted'});
+      const set=plannerUI.checkedSet(opts,await provider.route(opts));
+      if(!valid())throw Object.assign(new Error('Stale stop search'),{code:'aborted'});
+      if(baselineProvider===null)baselineProvider=set.provider;
+      if(set.provider!==baselineProvider)throw Object.assign(new Error('Provider changed'),{code:'plan_mismatch'});
+      p.sets.set(JSON.stringify(opts.stops),set);return set;
+    };
+    p.results=candidates.length?(await addedTimes({route:p.original,fromM:p.fromM,origin:p.from,destination,heading:fix.heading,avoid,now:p.at,signal:ctl.signal},candidates,compare)).results:[];
+    if(valid())$('driveStopResults').innerHTML=plannerUI.driveStopResults(p.results);
+  }catch(e){if(valid())$('driveStopResults').textContent=plannerError(e);}
+  finally{if(valid()){p.loading=false;$('driveStopSearch').disabled=false;}}
+});
+$('driveStopResults').addEventListener('click',e=>{
+  const button=e.target.closest('[data-drive-stop-add]');if(!button)return;
+  const p=driveStop,r=p?.results?.[Number(button.dataset.driveStopAdd)];
+  if(!stopContextValid(p)||!r||r.error){closeDriveStop();return;}
+  const d=p.d, plan=plannerUI.driveStopPlan(d.route,d.latestState.alongM,r,remainingDriveStops(d),d.roundTrip);
+  const set=p.sets.get(JSON.stringify(r.stops));
+  if(!plan||!ui.sameStops(plan.stops,r.stops)){toast('Search again for a fresh stop estimate.');closeDriveStop();return;}
+  try{
+    plannerUI.checkedSet({origin:p.from,destination:[d.destination.lat,d.destination.lon],stops:r.stops,avoid:ui.normalizeAvoid(d.route.avoidRequested)},set);
+  }catch{toast('Route could not be verified. Keeping the current route.');closeDriveStop();return;}
+  if(d.roundTrip)routing.markRoundTrip(set,dest?.name);
+  closeDriveStop();clearTrafficOffer(d,true);
+  replaceDriveRoute(d,set.routes[0],set,p.from);
+  showRouteInfo('Stop added · route updated',d.route);voice.say('Route updated');placeFabs();
+});
+
 // one reroute at a time, never during the cooldown, never on demo drives (rules in reroute.js)
 function maybeReroute(p, heading) {
   if (drive.gate.allow(Date.now(), drive.gps)) reroute(p, heading);
 }
 async function reroute(p, heading) {
   const d = drive, ctl = d.gate.begin(Date.now()); let ok = false;
+  closeDriveStop();
   clearTrafficOffer(d,true);
   toast('Finding a new route…', 2000);
   try {
@@ -821,15 +929,19 @@ async function reroute(p, heading) {
     if (!ui.sameStops(stops, rerouteEngine.remainingStops?.(d.route, d.latestState) ?? [])) { ok = undefined; return; }
     if (!ui.sameStops(stops, r.stops ?? [])) {toast('Updated route did not preserve stops. Keeping the current route.');return;}
     if(!ui.sameAvoid(avoid,r.avoidRequested)){toast('Updated route did not preserve avoid choices. Keeping the current route.');return;}
-    d.route = r; route = r; routeSet=set; routeSel=0; routeOrigin={ll:p,real:true};
-    d.arriveHits=0;d.nav.setRoute(r); d.glide.setRoute(d.nav.route); d.guide.reset();d.gapEst?.reset();mv.drawRoute(r);
-    d.trafficAt=set.requestedAt??null;ui.ensureTrafficMonitor(d, () => drive===d);updateTraffic(d);
-    updateRoad(); // clear the old-route signs until a state for the replacement route arrives
+    replaceDriveRoute(d,r,set,p);
     showRouteInfo(set.routes.length===1?'Route updated · 1 route available':`Fastest estimate selected · ${set.routes.length} routes compared`,r);
     voice.say('Route updated'); ok = true;
   } catch (e) {
     if (e.code !== 'aborted' && drive === d) toast('Could not update the route. It will try again.');
   } finally { d.gate.end(ctl, ok); }   // failures make the next try wait longer
+}
+// Shared active-route replacement path: the trip session stays intact.
+function replaceDriveRoute(d,r,set,p) {
+  d.route=r; route=r; routeSet=set; routeSel=set.routes.indexOf(r); routeOrigin={ll:p,real:true};
+  d.arriveHits=0;d.stopFixAccepted=false;d.nav.setRoute(r);d.glide.setRoute(d.nav.route);d.guide.reset();d.gapEst?.reset();mv.drawRoute(r);
+  d.trafficAt=set.requestedAt??null;ui.ensureTrafficMonitor(d, () => drive===d);updateTraffic(d);
+  updateRoad(); // clear old-route signs until a state for the replacement route arrives
 }
 function showRouteInfo(message, current) {
   const notice=ui.avoidNotice(current);
@@ -839,7 +951,7 @@ function showRouteInfo(message, current) {
 // Traffic offers never take over automatically. Bind a response to the request's
 // drive, route, fresh GPS and exact remaining stops; discard stale answers.
 function trafficReady(d) {
-  return d && drive===d && !d.demo && d.route.trafficAware && d.latestStateRoute===d.route &&
+  return d && drive===d && !driveStop && !d.demo && d.route.trafficAware && d.latestStateRoute===d.route &&
     d.latestState?.gps==='ok' && d.latestState?.routeState==='on_route' && !d.latestState.arrived &&
     d.latestFix && Number.isFinite(d.latestFix.t) && Math.abs(Date.now()-d.latestFix.t)<=3000 && !d.gate.busy;
 }
@@ -896,12 +1008,11 @@ $('trafficSwitch').addEventListener('click',()=>{
   if(!validOffer(d,choice)){clearTrafficOffer(d);placeFabs();return;}
   const r=choice.offer.route;
   d.monitor.decline(Date.now());clearTrafficOffer(d,true);
-  d.route=r;route=r;routeSet=choice.set;routeSel=choice.set.routes.indexOf(r);routeOrigin={ll:choice.from,real:true};
-  d.arriveHits=0;d.nav.setRoute(r);d.glide.setRoute(d.nav.route);d.guide.reset();d.gapEst?.reset();mv.drawRoute(r);
-  d.trafficAt=choice.set.requestedAt??null;updateRoad();updateTraffic(d);
+  replaceDriveRoute(d,r,choice.set,choice.from);
   showRouteInfo('Faster route selected',r);voice.say('Route updated');placeFabs();
 });
 function endUi() {
+  closeDriveStop();
   clearTrafficOffer(drive,true); show('trafficDelay',false);show('trafficLegend',false);
   setTurnsOpen(false);
   drive?.glide?.stop();

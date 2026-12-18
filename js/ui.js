@@ -474,6 +474,14 @@ export function searchList({q, intent, items, loading, error, poiError, source, 
 }
 
 // UI role acknowledgement is not proof of being a passenger or safely parked.
+// Keep the report control off bottom sheets, and keep the mapped-sign legend
+// above it when both are visible. A tall sheet intentionally hides the control.
+export function reportFabLayout({driving, sheetHeight=0, viewportHeight, showLegend=false}) {
+  if(driving) return {visible:true,bottom:'',legendBottom:''};
+  const visible=sheetHeight<viewportHeight*.6;
+  return {visible,bottom:sheetHeight>0?(sheetHeight+14)+'px':'',
+    legendBottom:showLegend?(sheetHeight+(visible?72:12))+'px':''};
+}
 export function reportInteractionMode(drive, fix) {
   if (drive?.demo) return 'demo';
   return drive || (Number.isFinite(fix?.speed) && fix.speed >= 1) ? 'passenger' : 'parked-or-passenger';
