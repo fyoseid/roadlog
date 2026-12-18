@@ -707,3 +707,36 @@ test('vector theme changes only paint colors and restores original day paint',()
   assert.deepEqual(set.find(x=>x[0]==='city'&&x[1]==='text-halo-color'),['city','text-halo-color',null]);
   assert.equal(JSON.stringify(style),before);
 });
+
+test('drive startup reuses the selected map paths, removes alternatives and demo traffic',async()=>{
+ const {createMapView}=await import('../js/mapview.js');
+ const oldL=globalThis.L,oldWindow=globalThis.window;
+ const active=new Set(); let created=0;
+ const map={setView(){return this;},hasLayer:x=>active.has(x),removeLayer:x=>active.delete(x)};
+ const layer=(points,opts)=>({points,opts:{...opts},addTo(){active.add(this);return this;},on(){return this;},setStyle(s){Object.assign(this.opts,s);return this;},setLatLngs(p){this.points=p;return this;}});
+ globalThis.window={};globalThis.L={map:()=>map,tileLayer:()=>layer([],{}),divIcon:()=>({}),polyline:(p,o)=>{created++;return layer(p,o);}};
+ try {
+   const mv=createMapView({classList:{add(){}}});
+   const coords=[[39,-94],[39.001,-94]],r={geometry:coords,coords,cum:[0,100],trafficAware:true,traffic:[{level:'heavy',fromM:0,toM:100}]};
+   const other=[[39,-94],[39.001,-94.001]],alt={...r,geometry:other,coords:other};
+   mv.drawRoutes([alt,r],1,()=>{});
+   const casing=[...active].find(x=>x.opts.color==='#193d80'), line=[...active].find(x=>x.opts.color==='#8a97a7');
+   const before=created;
+   mv.beginDrive(r,false);
+   assert.equal(created,before,'no replacement polylines at demo startup');
+   assert.equal(active.size,3,'only raster, casing and selected route remain');
+   assert.ok(active.has(casing));assert.ok(active.has(line));assert.equal(line.opts.color,'#3677f5');
+   mv.setProgress(r,0,[39.0005,-94],50);
+   assert.deepEqual(line.points,[[39.0005,-94],[39.001,-94]]);
+   mv.beginDrive(r,false);
+   assert.ok(!active.has(line),'a separately started drive restores the full path');
+   mv.drawRoutes([r],0,()=>{});
+   const beforeReal=created;
+   mv.beginDrive(r,true);
+   assert.equal(created,beforeReal,'fresh real traffic is reused');
+   assert.ok([...active].some(x=>x.opts.color==='#d94e34'));
+   mv.drawRoutes([r],0,()=>{});
+   mv.beginDrive(alt,false);
+   assert.ok([...active].some(x=>x.opts.color==='#3677f5'&&x.points===alt.coords));
+ } finally{globalThis.L=oldL;globalThis.window=oldWindow;}
+});
