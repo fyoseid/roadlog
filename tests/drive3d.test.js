@@ -35,3 +35,84 @@ test('drive camera exposes bearing and tilt for the 3D map', () => {
   c.update(st, {speed: 20, heading: 135}, {}, null, 1000);
   assert.equal(c.view.bearing, 135); assert.equal(c.view.zoom, c.zoom);
 });
+
+import {trafficFeatures, signMarkers, reportMarkers, createDrive3D} from '../js/drive3d.js';
+const overlayRoute = {
+  coords: [[39, -94], [39.001, -94], [39.002, -94]], cum: [0, 100, 200], trafficAware: true,
+  traffic: [{fromM: 0, toM: 100, level: 'heavy'}, {fromM: 100, toM: 200, level: 'unrecognized'}]
+};
+
+test('3D traffic uses mapped run colors, clips progress, and clears on no fresh data', () => {
+  const first = trafficFeatures(overlayRoute, true, 50).features;
+  assert.equal(first.length, 2);
+  assert.equal(first[0].properties.level, 'heavy');
+  assert.deepEqual(first[0].geometry.coordinates[0], [-94, 39.0005]);
+  assert.equal(first[1].properties.level, 'unknown');
+  assert.equal(trafficFeatures(overlayRoute, true, 100).features.length, 1);
+  assert.deepEqual(trafficFeatures(overlayRoute, false, 0).features, []);
+  assert.deepEqual(trafficFeatures({...overlayRoute, trafficAware:false}, true, 0).features, []);
+  const newer = {...overlayRoute, liveTraffic:{alongM:100, traffic:[{fromM:100,toM:200,level:'low'}]}};
+  assert.equal(trafficFeatures(newer,true,120).features[0].properties.level,'low');
+});
+
+test('3D signs use shared mapped positioning and static icons, reports validate coordinates', () => {
+  const signs = [{type:'traffic_signals',lat:39.001,lon:-94,source:'route',direction:'matches',atM:100},
+    {type:'stop',lat:39.5,lon:-94,source:'route',direction:'matches',atM:100},
+    {type:'nonsense',lat:39,lon:-94},{type:'stop',lat:91,lon:-94}];
+  const m = signMarkers(signs,overlayRoute);
+  assert.deepEqual(m.map(x=>x.point),[[39.001,-94],[39.5,-94]]);
+  assert.match(m[0].title,/not live/);
+  assert.equal((m[0].html.match(/<i>/g)||[]).length,3);
+  const reports = reportMarkers([{id:'a',lat:39,lon:-94,icon:'!',title:'Unverified'},{lat:0,lon:181}]);
+  assert.deepEqual(reports,[{id:'a',point:[39,-94],icon:'!',title:'Unverified'}]);
+});
+
+test('3D overlay lifecycle shows latest pending data, honors filters and clears on hide/reroute', async () => {
+  const old = {document:globalThis.document, window:globalThis.window, fetch:globalThis.fetch};
+  let map, fail, tapped, markers = [];
+  const element = () => ({setAttribute(){},append(){},addEventListener(type,fn){this[type]=fn;},getContext(){return {};}});
+  const classes = new Set(['hide']);
+  const container={classList:{contains:k=>classes.has(k),add:k=>classes.add(k),remove:k=>classes.delete(k)}};
+  class GL {
+    constructor(){map=this;this.sources=new Map();this.layers=new Map();this.events={};}
+    on(k,fn){this.events[k]=fn;} once(k,fn){this.events[k]=fn;} resize(){}
+    addSource(k,{data}){this.sources.set(k,{data,setData(x){this.data=x;}});}
+    getSource(k){return this.sources.get(k);}
+    addLayer(l){this.layers.set(l.id,l);}
+    getLayer(k){return this.layers.get(k);}
+    setPaintProperty(k,p,v){this.layers.get(k).paint[p]=v;}
+    remove(){}
+  }
+  class Marker {
+    constructor({element}){this.el=element;}
+    setLngLat(p){this.point=p;return this;} addTo(){markers.push(this);return this;}
+    remove(){markers=markers.filter(m=>m!==this);}
+  }
+  globalThis.document={createElement:element};
+  globalThis.window={maplibregl:{Map:GL,Marker}};
+  globalThis.fetch=async()=>({ok:true,json:async()=>({layers:[]})});
+  try {
+    const d=createDrive3D(container,{onFail:e=>{fail=e;}});
+    const sign={type:'stop',lat:39,lon:-94};
+    const report={id:'a',lat:39,lon:-94,icon:'!',title:'unverified'};
+    d.setReports([report],id=>tapped=id);
+    const starting=d.show(overlayRoute);
+    d.setTrafficPresentation(overlayRoute,true,100);
+    d.setRoadSigns([sign],overlayRoute);
+    d.setLayerVisible('signs',false);
+    assert.equal(await starting,true);
+    map.events.load();
+    assert.equal(map.getSource('rl-traffic').data.features.length,1);
+    assert.equal(markers.length,1);
+    markers[0].el.click();assert.equal(tapped,'a');
+    d.setLayerVisible('signs',true); assert.equal(markers.length,2);
+    d.setLayerVisible('reports',false); assert.equal(markers.length,1);
+    d.setTrafficPresentation(overlayRoute,false,100);
+    assert.equal(map.getSource('rl-traffic').data.features.length,0);
+    assert.equal(map.getLayer('rl-route').paint['line-color'],'#2f6fed');
+    await d.show(overlayRoute);assert.equal(markers.length,0);
+    d.setLayerVisible('reports',true);assert.equal(markers.length,1);
+    d.hide();assert.equal(markers.length,0);
+    assert.equal(d.active,false);assert.equal(fail,undefined);
+  } finally { Object.assign(globalThis,old); }
+});

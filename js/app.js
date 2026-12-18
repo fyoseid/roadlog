@@ -83,7 +83,8 @@ let driveStop=null;
 /* ---------- hazard and police reports (Phase 3D, on this phone only) ---------- */
 const reports = createReports();
 function drawReports() {
-  mv.setReports(reports.active().map(r => ({...r, icon: REPORT_TYPES[r.type].icon, title: REPORT_TYPES[r.type].label + ' · reported ' + ageText(r) + ' · unverified'})), openReportCard);
+  const list = reports.active().map(r => ({...r, icon: REPORT_TYPES[r.type].icon, title: REPORT_TYPES[r.type].label + ' · reported ' + ageText(r) + ' · unverified'}));
+  mv.setReports(list, openReportCard); d3.setReports(list, openReportCard);
 }
 function reportPosition() {
   if (freshMe()) return {lat: me.lat, lon: me.lon, heading: me.heading ?? null, where: 'at your location'};
@@ -189,7 +190,7 @@ const LAYERS_KEY = 'roadlog.mapLayers.v1';
 function loadLayers() { try { return {signs: true, reports: true, ...JSON.parse(localStorage.getItem(LAYERS_KEY) || '{}')}; } catch { return {signs: true, reports: true}; } }
 function applyLayers() {
   const v = loadLayers();
-  for (const k of ['signs', 'reports']) { mv.setLayerVisible(k, v[k] !== false); const b = $('layersDialog').querySelector(`[data-layer="${k}"]`); if (b) b.setAttribute('aria-pressed', String(v[k] !== false)); }
+  for (const k of ['signs', 'reports']) { mv.setLayerVisible(k, v[k] !== false); d3.setLayerVisible(k, v[k] !== false); const b = $('layersDialog').querySelector(`[data-layer="${k}"]`); if (b) b.setAttribute('aria-pressed', String(v[k] !== false)); }
 }
 $('layersbtn').addEventListener('click', () => { applyLayers(); applyAppearance(); $('layersDialog').showModal(); });
 $('layersDialog').addEventListener('click', e => {
@@ -742,6 +743,7 @@ async function startDrive(demo) {
     document.body.classList.add('view3d');
     mv.map.setView(startPoint, drive.camera.zoom);
     d3.show(route, destination).then(ok => { if (!ok || drive!==owner) return; d3.overview(route); d3.moveMe(startPoint, drive.lastHeading); d3.follow(startPoint, drive.camera.view, {intro:true}); });
+    drawReports(); d3.setTrafficPresentation(route, !demo&&ui.trafficFresh(ui.trafficDataAge(route,null,drive.trafficAt)));
   } else {
     mv.map.flyTo(startPoint, drive.camera.zoom, {duration:1.6});
   }
@@ -968,7 +970,7 @@ async function reroute(p, heading) {
 // Shared active-route replacement path: the trip session stays intact.
 function replaceDriveRoute(d,r,set,p) {
   d.route=r; route=r; routeSet=set; routeSel=set.routes.indexOf(r); routeOrigin={ll:p,real:true};
-  d.arriveHits=0;d.stopFixAccepted=false;d.nav.setRoute(r);d.glide.setRoute(d.nav.route);d.guide.reset();d.gapEst?.reset();mv.drawRoute(r);if(d.view3d)d3.show(r,d.destination);
+  d.arriveHits=0;d.stopFixAccepted=false;d.nav.setRoute(r);d.glide.setRoute(d.nav.route);d.guide.reset();d.gapEst?.reset();mv.drawRoute(r);if(d.view3d){d3.show(r,d.destination);signsKey=null;}
   d.trafficAt=set.requestedAt??null;ui.ensureTrafficMonitor(d, () => drive===d);updateTraffic(d);
   updateRoad(); // clear old-route signs until a state for the replacement route arrives
 }
@@ -1001,7 +1003,7 @@ function updateTraffic(d) {
   const {label,legend,colors}=ui.drivingTrafficView({route:d?.route,state:d?.latestState,data,demo:d?.demo,ageMs:age,ready});
   if($('trafficDelay').textContent!==label)$('trafficDelay').textContent=label;show('trafficDelay',!!label);
   if($('trafficLegend').innerHTML!==legend)$('trafficLegend').innerHTML=legend;show('trafficLegend',!!legend);
-  if(d?.route)mv.setTrafficPresentation(d.route,colors,along);
+  if(d?.route){mv.setTrafficPresentation(d.route,colors,along);if(d.view3d)d3.setTrafficPresentation(d.route,colors,along);}
   if(d?.trafficOffer&&!validOffer(d,d.trafficOffer)){d.monitor?.decline(Date.now());clearTrafficOffer(d);}
   if(!ready&&d?.trafficCtl)d.trafficCtl.abort();
 }
@@ -1120,7 +1122,7 @@ function updateRoad() {
   const sw=drive.speedWatch.update({speedMs:drive.latestFix?.speed,limitMph:info.limit,gpsOk:drive.latestState?.gps==='ok',t:drive.latestFix?.t??Date.now()});
   ui.renderSpeedLimit({sign:$('limit'),value:$('limitval'),warning:$('limitover')},info.limit,sw.over);
   const key=info.mapSigns.map(s=>[s.type,s.id,s.lat,s.lon,s.gates,s.source,s.atM].join(':')).sort().join(',');
-  if(key!==signsKey){mv.setRoadSigns(info.mapSigns,drive.route);signsKey=key;}
+  if(key!==signsKey){mv.setRoadSigns(info.mapSigns,drive.route);if(drive.view3d)d3.setRoadSigns(info.mapSigns,drive.route);signsKey=key;}
   show('road-sign-legend',info.mapSigns.length>0);
   const html=roadSignPanel(info);
   if(html!==signPanelHtml){$('roadSignPanel').innerHTML=html;signPanelHtml=html;placeFabs();}
