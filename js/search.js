@@ -8,6 +8,47 @@ import {hav} from './geo.js';
 import {parseHours, hoursStatus} from './hours.js';
 import {corridorQuery} from './nav/along.js';
 
+// The search surface has one owner at a time (typed debounce, live results,
+// or full list). A menu close or direct selection invalidates both queued
+// callbacks and in-flight requests, even if a provider ignores abort.
+export function createSearchLifecycle({schedule=(fn,ms)=>setTimeout(fn,ms),
+  unschedule=id=>clearTimeout(id)}={}) {
+  let generation=0, pending=null, current=null;
+  const isCurrent=ctl=>!!ctl&&current===ctl&&!ctl.signal.aborted;
+  function cancel() {
+    generation++;
+    if(pending!==null)unschedule(pending);
+    pending=null;
+    const old=current;current=null;old?.abort();
+  }
+  function begin() {cancel();current=new AbortController();return current;}
+  function defer(fn,ms) {
+    cancel();
+    const token=generation;
+    pending=schedule(()=>{
+      if(token!==generation||pending===null)return;
+      pending=null;fn();
+    },ms);
+  }
+  // Business-name lookup has a second debounce. Abort must clear this
+  // timer and resolve its waiter so old work doesn't linger.
+  function wait(ctl,ms) {
+    if(!isCurrent(ctl))return Promise.resolve(false);
+    return new Promise(resolve=>{
+      let timer,done=false;
+      const finish=()=>{
+        if(done)return;done=true;
+        ctl.signal.removeEventListener('abort',finish);
+        unschedule(timer);
+        resolve(isCurrent(ctl));
+      };
+      timer=schedule(finish,ms);
+      ctl.signal.addEventListener('abort',finish,{once:true});
+    });
+  }
+  return {cancel,begin,defer,wait,isCurrent};
+}
+
 // ---- categories: words people type -> OpenStreetMap tags ----
 export const CATEGORIES = [
   {id: 'fuel', nominatim: 'gas station', label: 'Gas stations', chip: 'Gas', words: ['gas', 'gas station', 'gas stations', 'fuel', 'petrol', 'gasoline'], tags: [['amenity', 'fuel']]},
@@ -92,12 +133,14 @@ async function overpass(query, signal) {
   throw err;
 }
 
+// A house number without an actual street is not a resolved street address.
+const streetAddress = (number,road) => typeof road==='string'&&road.trim() ? [String(number??'').trim(),road.trim()].filter(Boolean).join(' ') : '';
 // ---- turning provider data into one result shape ----
 function fromOsm(e, center) {
   const t = e.tags || {}, lat = e.lat ?? e.center?.lat, lon = e.lon ?? e.center?.lon;
   if (lat == null) return null;
   const kind = t.amenity || t.shop || t.tourism || t.leisure || t.highway || t.office || t.healthcare || '';
-  const street = [t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' ');
+  const street = streetAddress(t['addr:housenumber'],t['addr:street']);
   const city = [t['addr:city'], t['addr:state']].filter(Boolean).join(', ');
   const name = t.name || t.brand || human(kind);
   return {
@@ -109,7 +152,7 @@ function fromOsm(e, center) {
 }
 function fromPhoton(f, center) {
   const p = f.properties || {}, [lon, lat] = f.geometry.coordinates;
-  const street = [p.housenumber, p.street || (p.osm_key === 'highway' ? p.name : '')].filter(Boolean).join(' ');
+  const street = streetAddress(p.housenumber,p.street || (p.osm_key === 'highway' ? p.name : ''));
   const locality = [p.city || p.town || p.village || p.district || p.county, p.state, p.postcode].filter(Boolean);
   const name = p.name || street || p.city || p.county || p.state || 'Unnamed place';
   const type = p.type || p.osm_value;
@@ -195,7 +238,7 @@ function nominatim(url, signal) {
 export async function searchAddressFallback(q, center, signal) {
   const data = await nominatim(`${SERVICES.geocoderFallback}?format=jsonv2&addressdetails=1&limit=10&q=${encodeURIComponent(q)}`,signal);
   return data.map(x => {
-    const a=x.address || {}, lat=+x.lat, lon=+x.lon, street=[a.house_number,a.road].filter(Boolean).join(' ');
+    const a=x.address || {}, lat=+x.lat, lon=+x.lon, street=streetAddress(a.house_number,a.road);
     return {id:`osm:${x.osm_type}${x.osm_id}`,name:x.name || street || x.display_name?.split(',')[0] || 'Address',lat,lon,address:x.display_name || [street,a.city||a.town,a.state,a.postcode].filter(Boolean).join(', '),hasStreet:!!street,category:'Address',distM:hav(center,[lat,lon]),source:'nominatim'};
   }).filter(x => Number.isFinite(x.lat)&&Number.isFinite(x.lon));
 }
@@ -228,7 +271,7 @@ export async function reverse(p, signal, explicit = false) {
   try {
     const js = await getJson(`${SERVICES.geocoder.replace('/api/', '/reverse')}?lat=${p.lat}&lon=${p.lon}&lang=en`, {signal});
     const pr = js.features?.[0]?.properties || {};
-    const street=[pr.housenumber,pr.street].filter(Boolean).join(' ');
+    const street=streetAddress(pr.housenumber,pr.street);
     if (street) return [street,pr.city||pr.town||pr.village||pr.district,pr.state,pr.postcode].filter(Boolean).join(', ');
     if (!explicit) return '';
   } catch(e) { if (signal?.aborted || !explicit) throw e; }

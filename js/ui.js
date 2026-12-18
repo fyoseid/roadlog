@@ -11,7 +11,7 @@ const closeBtn = '<button class="iconbtn" data-act="close" aria-label="Close">' 
 const stat = (label, value) => `<div><span>${label}</span><strong class="num">${value}</strong></div>`;
 export function placeAddress(p) {
   const sub = String(p?.sub || p?.address || '').trim();
-  if (sub) return sub;
+  if (sub) return p?.hasStreet===true ? sub : sub+' · Street address unavailable';
   return Number.isFinite(p?.lat) && Number.isFinite(p?.lon) ?
     `Address unavailable · ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` : 'Address unavailable';
 }
