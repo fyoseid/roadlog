@@ -56,6 +56,7 @@ final class GoldenTests: XCTestCase {
                 var summary = got["summary"] as! [String: Any]
                 summary["elapsedS"] = nil; summary["avgSpeedMs"] = nil
                 got["summary"] = summary
+                got["car"] = try jsonValue(engine.carAt(fix.t + 500))
                 assertSame(got, outputs[i], "\(name) #\(i)")
             } else if let r = ev["reroute"] as? [String: Any] {
                 let got = try await engine.reroute(from: r["from"] as! [Double], heading: num(r["heading"]))
