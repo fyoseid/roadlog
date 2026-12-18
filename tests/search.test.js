@@ -77,3 +77,58 @@ test('house number without a street does not become a verified Photon or reverse
     [r]=await searchPhoton('Cafe',[39,-94]);assert.equal(r.hasStreet,false);
   }finally{globalThis.fetch=previous;}
 });
+import {createSearchLifecycle} from '../js/search.js';
+function searchClock(){
+  let seq=0;
+  const timers=new Map();
+  const lifecycle=createSearchLifecycle({schedule:fn=>{timers.set(++seq,fn);return seq;},unschedule:id=>timers.delete(id)});
+  const take=()=>[...timers.values()][0];
+  const fire=()=>{const [id,fn]=[...timers.entries()][0];timers.delete(id);fn();};
+  return {lifecycle,timers,take,fire};
+}
+test('category or full-list search invalidates a queued typed-query callback',()=>{
+  const {lifecycle,timers,take}=searchClock(), draws=[];
+  lifecycle.defer(()=>{lifecycle.begin();draws.push('live');},350);
+  const stale=take();
+  const list=lifecycle.begin();draws.push('list');
+  assert.equal(timers.size,0);
+  stale(); // Even a callback already dispatched by the browser is obsolete.
+  assert.deepEqual(draws,['list']);assert.ok(lifecycle.isCurrent(list));
+  assert.equal(list.signal.aborted,false);
+});
+test('rapid typing keeps only the newest debounce; Done clears a queued search',()=>{
+  const {lifecycle,timers,take,fire}=searchClock(), draws=[];
+  lifecycle.defer(()=>draws.push('ga'),350);
+  const stale=take();
+  lifecycle.defer(()=>draws.push('gas'),350);
+  stale();assert.equal(timers.size,1);
+  fire();assert.deepEqual(draws,['gas']);
+  lifecycle.defer(()=>draws.push('coffee'),350);
+  const closing=take();lifecycle.cancel();closing();
+  assert.equal(timers.size,0);assert.deepEqual(draws,['gas']);
+});
+test('dismissal and replacement invalidate late provider completions even when fetch ignores abort',async()=>{
+  const {lifecycle}=searchClock(), rendered=[];
+  let finish;
+  const old=lifecycle.begin();
+  const completion=new Promise(resolve=>{finish=resolve;}).then(()=>{
+    if(lifecycle.isCurrent(old))rendered.push('late provider result');
+  });
+  lifecycle.cancel();const newer=lifecycle.begin();
+  finish();await completion;
+  assert.equal(old.signal.aborted,true);
+  assert.equal(lifecycle.isCurrent(old),false);
+  assert.equal(lifecycle.isCurrent(newer),true);
+  assert.deepEqual(rendered,[]);
+  lifecycle.cancel();assert.equal(lifecycle.isCurrent(newer),false);
+});
+test('the secondary business lookup wait clears on cancellation and completes only for the active search',async()=>{
+  const {lifecycle,timers,take,fire}=searchClock(),old=lifecycle.begin();
+  const waiting=lifecycle.wait(old,500);const stale=take();
+  const list=lifecycle.begin();
+  assert.equal(await waiting,false);assert.equal(timers.size,0);
+  stale();assert.equal(lifecycle.isCurrent(list),true);
+  assert.equal(await lifecycle.wait(old,500),false);
+  const next=lifecycle.wait(list,500);
+  fire();assert.equal(await next,true);assert.equal(timers.size,0);
+});
