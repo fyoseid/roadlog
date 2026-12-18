@@ -3,18 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#14263d">
+<meta name="theme-color" content="#0f1419">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <title>Roadlog</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.css">
-<link rel="stylesheet" href="releases/3931ab0/css/app.css">
+<link rel="stylesheet" href="releases/4021d6e/css/app.css">
 <meta name="roadlog-feedback-endpoint" content="">
 </head>
 <body>
 <div id="map" aria-label="Map"></div>
+<div id="map3d" class="hide" aria-label="3D driving map"></div>
 <button id="searchBackdrop" class="hide" type="button" aria-label="Dismiss search menu" tabindex="-1"></button>
 
 <div id="top">
@@ -25,13 +26,13 @@
     <button id="closeSearch" class="iconbtn hide" aria-label="Close search menu" title="Close search menu">Done</button>
   </div>
   <div id="results" class="hide" aria-label="Search results"></div>
-  <div id="buildVersion" class="build-version">Build 3931ab0 + feedback test</div>
+  <div id="buildVersion" class="build-version">Build 4021d6e + feedback test</div>
 </div>
 
 <div id="fabs">
   <button class="fab" id="savedbtn" aria-label="Save or view places" title="Saved places"><svg viewBox="0 0 24 24" fill="#8b5cf6" stroke="#7144d0" stroke-width="1.5"><path d="M6 4h12v17l-6-4-6 4z"/></svg></button>
   <button class="fab" id="tripsbtn" aria-label="Trips and driving stats" title="Trips"><svg viewBox="0 0 24 24" fill="none" stroke="#14263d" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg></button>
-  <button class="fab" id="layersbtn" aria-label="Choose what the map shows" title="Map symbols"><svg viewBox="0 0 24 24" fill="none" stroke="#14263d" stroke-width="2" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg></button>
+  <button class="fab" id="layersbtn" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="#14263d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   <button class="fab" id="locbtn" aria-label="Show my location" title="My location"><svg viewBox="0 0 24 24" fill="none" stroke="#1f7cf2" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
 </div>
 
@@ -63,13 +64,18 @@
   <button type="button" data-report-close>Cancel</button>
 </dialog>
 <dialog id="layersDialog" aria-labelledby="layersTitle">
-  <h2 id="layersTitle">Map settings</h2>
+  <h2 id="layersTitle">Settings</h2>
+  <fieldset class="theme-options"><legend>Appearance</legend>
+    <div class="theme-choices"><button type="button" data-theme-choice="auto" aria-pressed="true">Auto</button><button type="button" data-theme-choice="day" aria-pressed="false">Light</button><button type="button" data-theme-choice="night" aria-pressed="false">Dark</button></div>
+    <p class="report-meta">Auto switches to dark from 7 PM to 7 AM (device local time).</p>
+  </fieldset>
+  <fieldset class="theme-options"><legend>Driving view</legend>
+    <div class="theme-choices"><button type="button" data-view-choice="2d" aria-pressed="true">2D</button><button type="button" data-view-choice="3d" aria-pressed="false">3D</button></div>
+    <p class="report-meta">2D keeps north up on a flat map. 3D tilts the map and turns it with you. Both zoom in on you when a drive starts.</p>
+  </fieldset>
+  <h3 class="settings-sub">Map symbols</h3>
   <div class="report-actions layer-toggles"><button type="button" data-layer="signs" aria-pressed="true">Mapped signs</button><button type="button" data-layer="reports" aria-pressed="true">Reports</button></div>
   <p class="report-meta">Hidden symbols still give their warnings while you drive.</p>
-  <fieldset class="theme-options"><legend>Appearance</legend>
-    <div class="theme-choices"><button type="button" data-theme-choice="auto" aria-pressed="true">Auto</button><button type="button" data-theme-choice="day" aria-pressed="false">Day</button><button type="button" data-theme-choice="night" aria-pressed="false">Night</button></div>
-    <p class="report-meta">Auto uses night colors from 7 PM to 7 AM (device local time).</p>
-  </fieldset>
   <button type="button" data-report-close>Done</button>
 </dialog>
 <dialog id="reportCard" aria-labelledby="reportCardTitle">
@@ -133,6 +139,6 @@
   <h3>Feedback on this phone</h3>
   <ul></ul>
 </dialog>
-<script type="module" src="releases/3931ab0/js/app.js"></script>
+<script type="module" src="releases/4021d6e/js/app.js"></script>
 </body>
 </html>

@@ -501,6 +501,17 @@ export function resolveTheme(value, hour = new Date().getHours()) {
 export function readTheme(storage) {
   try { return normalizeTheme(storage.getItem(THEME_KEY)); } catch { return 'auto'; }
 }
+// Driving view (Settings): the flat 2D map or the tilted, heading-up 3D map.
+export const VIEW_KEY = 'roadlog.view.v1';
+export function normalizeView(value) { return value === '3d' ? '3d' : '2d'; }
+export function readView(storage) {
+  try { return normalizeView(storage.getItem(VIEW_KEY)); } catch { return '2d'; }
+}
+export function saveView(value, storage) {
+  const v=normalizeView(value);
+  try { storage.setItem(VIEW_KEY,v); } catch {}
+  return v;
+}
 export function saveTheme(value, storage) {
   const mode=normalizeTheme(value);
   try { storage.setItem(THEME_KEY,mode); } catch {}

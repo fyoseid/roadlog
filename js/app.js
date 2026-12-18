@@ -17,6 +17,7 @@ import {createNavigator} from './nav/progress.js';
 import {createSpokenGuidance} from './speech.js';
 import {createSession} from './trip.js';
 import {createSim} from './sim.js';
+import {createDrive3D, canUse3D} from './drive3d.js';
 import {createMapView, miniMap, loadMarkerSelector, driveMarkerPoint, createDriveCamera, followDriveCamera, createDriveGlide} from './mapview.js';
 import {voice} from './voice.js';
 import * as ui from './ui.js';
@@ -42,15 +43,22 @@ let appearance=ui.readTheme(safeStorage());
 let appliedAppearance=ui.resolveTheme(appearance);
 document.documentElement.dataset.appearance=appliedAppearance;
 const mv = createMapView('map',appliedAppearance);
+let viewMode=ui.readView(safeStorage());
+const d3 = createDrive3D($('map3d'), {theme: appliedAppearance, onFail: () => {
+  document.body.classList.remove('view3d');
+  if (drive) { drive.view3d=false; if (drive.cameraPoint) followDriveCamera(mv.map, drive.cameraPoint, drive.camera.zoom); toast('3D map is not available on this device. Showing 2D.'); }
+}});
 function applyAppearance() {
   const next=ui.resolveTheme(appearance);
   if(next!==appliedAppearance){
     appliedAppearance=next;
     document.documentElement.dataset.appearance=next;
     mv.setTheme(next);
+    d3.setTheme(next);
   }
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content',next==='night'?'#101a29':'#14263d');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content',next==='night'?'#0b0d10':'#0f1419');
   for(const b of $('layersDialog').querySelectorAll('[data-theme-choice]'))b.setAttribute('aria-pressed',String(b.dataset.themeChoice===appearance));
+  for(const b of $('layersDialog').querySelectorAll('[data-view-choice]'))b.setAttribute('aria-pressed',String(b.dataset.viewChoice===viewMode));
 }
 applyAppearance();
 setInterval(applyAppearance,30000);
@@ -189,6 +197,7 @@ $('layersDialog').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.reportClose !== undefined) { $('layersDialog').close(); return; }
   if(b.dataset.themeChoice){appearance=ui.saveTheme(b.dataset.themeChoice,safeStorage());applyAppearance();return;}
+  if(b.dataset.viewChoice){viewMode=ui.saveView(b.dataset.viewChoice,safeStorage());applyAppearance();if(viewMode==='3d'&&!canUse3D())toast('3D needs WebGL, which this browser does not offer. Drives will use 2D.');return;}
   const k = b.dataset.layer; if (!k) return;
   const v = loadLayers(); v[k] = !(v[k] !== false);
   try { localStorage.setItem(LAYERS_KEY, JSON.stringify(v)); } catch {}
@@ -713,7 +722,7 @@ async function startDrive(demo) {
   sheet(null,{layout:false}); dismissSearch();
   syncReportSafety();
   const owner=drive;
-  drive.glide=createDriveGlide({draw:point=>mv.moveMe(point),active:()=>drive===owner&&document.visibilityState!=='hidden'});
+  drive.glide=createDriveGlide({draw:point=>{mv.moveMe(point);if(owner.view3d)d3.moveMe(point);},active:()=>drive===owner&&document.visibilityState!=='hidden'});
   drive.glide.setRoute(drive.nav.route);
   drive.road=roadInfo.createRoadInfo({onUpdate:()=>{if(drive===owner)updateRoad();}});
   drive.latestFix=null; drive.latestState=null; drive.trafficAt=routeSet?.requestedAt??null;
@@ -725,7 +734,18 @@ async function startDrive(demo) {
   show('top', false); show('fabs', false); show('banner', true); show('navbar', true); showRouteInfo('', route); show('mute', true); renderMute();
   follow = true; show('recenter', false);
   mv.setNavMode(true);
-  mv.map.setView(!demo && current ? [current.lat, current.lon] : route.geometry[0], drive.camera.zoom);
+  // Start from the route overview and fly in close on the car (2D or 3D).
+  const startPoint = !demo && current ? [current.lat, current.lon] : route.geometry[0];
+  drive.cameraPoint = startPoint;
+  drive.introUntil = performance.now() + 1900;
+  drive.view3d = viewMode==='3d' && canUse3D();
+  if (drive.view3d) {
+    document.body.classList.add('view3d');
+    mv.map.setView(startPoint, drive.camera.zoom);
+    d3.show(route, destination).then(ok => { if (!ok || drive!==owner) return; d3.overview(route); d3.moveMe(startPoint, drive.lastHeading); d3.follow(startPoint, drive.camera.view, {intro:true}); });
+  } else {
+    mv.map.flyTo(startPoint, drive.camera.zoom, {duration:1.6});
+  }
   if(demo || current) voice.say(routing.stepText(route.steps[0], destination.name), {protect: true});   // the first turn cue waits for it to finish
   if (demo) { show('simbar', true); setSimButtons(4); sim.start(); }
   else {
@@ -793,16 +813,21 @@ function onDriveFix(fix) {
   const drawSpeed = Number.isFinite(fix.speed)&&fix.speed>=0&&fix.speed<=67 ? fix.speed : live.currentMs;
   const displayPoint = drive.glide.update(st, fix, drawSpeed, fallback, drive.demo ? drive.sim.x : 1);
   mv.setMe(displayPoint, null, live.heading);
+  if (drive.view3d) { if (Number.isFinite(live.heading)) drive.lastHeading = live.heading; d3.moveMe(displayPoint, live.heading); }
   if(st.routeState==='on_route') {
     let lo=0,hi=r.cum.length-1;while(hi-lo>1){const mid=(lo+hi)>>1;if(r.cum[mid]<=st.alongM)lo=mid;else hi=mid;}
     if(st.alongM>0 || drive.progressDrawn) {
       mv.setProgress(r,lo,pointAt(r,st.alongM),st.alongM);
+      if (drive.view3d) { const p = pointAt(r,st.alongM); d3.setProgress([p].concat(r.coords.slice(lo+1)), r.coords.slice(0,lo+1).concat([p])); }
       drive.progressDrawn=true;
     }
   }
   const zoom = drive.camera.update(st, fix, live, r, performance.now());
   drive.cameraPoint = displayPoint;
-  if (follow) followDriveCamera(mv.map, displayPoint, zoom, !drive.demo || drive.sim.x < 12);
+  if (follow && !(performance.now() < drive.introUntil)) {
+    if (drive.view3d) d3.follow(displayPoint, drive.camera.view, {animate: !drive.demo || drive.sim.x < 12});
+    else followDriveCamera(mv.map, displayPoint, zoom, !drive.demo || drive.sim.x < 12);
+  }
   }
   // Arrival: the navigator's route-progress check, confirmed by the raw position being near the
   // route end or the destination pin on two fixes in a row (one GPS jump can't end the trip).
@@ -944,7 +969,7 @@ async function reroute(p, heading) {
 // Shared active-route replacement path: the trip session stays intact.
 function replaceDriveRoute(d,r,set,p) {
   d.route=r; route=r; routeSet=set; routeSel=set.routes.indexOf(r); routeOrigin={ll:p,real:true};
-  d.arriveHits=0;d.stopFixAccepted=false;d.nav.setRoute(r);d.glide.setRoute(d.nav.route);d.guide.reset();d.gapEst?.reset();mv.drawRoute(r);
+  d.arriveHits=0;d.stopFixAccepted=false;d.nav.setRoute(r);d.glide.setRoute(d.nav.route);d.guide.reset();d.gapEst?.reset();mv.drawRoute(r);if(d.view3d)d3.show(r,d.destination);
   d.trafficAt=set.requestedAt??null;ui.ensureTrafficMonitor(d, () => drive===d);updateTraffic(d);
   updateRoad(); // clear old-route signs until a state for the replacement route arrives
 }
@@ -1029,7 +1054,8 @@ function endUi() {
   show('gpsnote', false);
   try { wakeLock?.release(); } catch (e) {} wakeLock = null;
   for (const id of ['banner', 'navbar', 'mute', 'recenter', 'simbar']) show(id, false);
-  document.body.classList.remove('driving');
+  document.body.classList.remove('driving','view3d');
+  d3.hide();
   show('top', true); show('fabs', true);
   mv.setNavMode(false);
   if (drive?.demo) { mv.clearMe(); if (me) mv.setMe([me.lat, me.lon], me.acc); }
@@ -1076,7 +1102,7 @@ $('endbtn').addEventListener('click', () => {
   if (route && dest) { chooseDest(dest,true); }
 });
 mv.map.on('dragstart', () => { if (drive) { follow = false; show('recenter', true); } });
-$('recenter').addEventListener('click', () => { follow = true; show('recenter', false); if (drive?.cameraPoint) followDriveCamera(mv.map, drive.cameraPoint, drive.camera.zoom); });
+$('recenter').addEventListener('click', () => { follow = true; show('recenter', false); if (!drive?.cameraPoint) return; if (drive.view3d) d3.follow(drive.cameraPoint, drive.camera.view); else followDriveCamera(mv.map, drive.cameraPoint, drive.camera.zoom); });
 $('locbtn').addEventListener('click', () => {
   if (freshMe()) mv.map.setView([me.lat, me.lon], 16);
   else toast(gpsDenied ? 'Location is off. Turn it on in your browser settings for this site.' : 'Looking for your location…', 5000);
@@ -1167,7 +1193,7 @@ $('saveRemove').addEventListener('click',()=>{
   }
   if(saving){if(!places.removeSaved(saving)){toast('Could not remove saved place');return;}closeSave();if(dest&&sheetOpen==='preview')renderPreview();else home();toast('Saved place removed');}});
 function renderMute() {
-  $('mute').innerHTML = voice.on ? '<svg viewBox="0 0 24 24" fill="none" stroke="#0b3d3a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>'
+  $('mute').innerHTML = voice.on ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>'
     : '<svg viewBox="0 0 24 24" fill="none" stroke="#b3261e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l5 6M22 9l-5 6"/></svg>';
   $('mute').setAttribute('aria-label', voice.on ? 'Mute voice' : 'Turn voice on');
 }

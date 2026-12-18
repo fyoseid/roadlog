@@ -10,7 +10,7 @@ import {createGlide, GLIDE} from './nav/glide.js';
 const ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · <a href="https://project-osrm.org">OSRM</a> · <a href="https://photon.komoot.io">Photon</a>';
 const VECTOR_ATTR = '<a href="https://openfreemap.org">OpenFreeMap</a> · <a href="https://www.openmaptiles.org/">OpenMapTiles</a> · ' + ATTR;
 const hasWebGL = () => { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; } };
-const carSvg = '<svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#193d80" stroke="#fff" stroke-width="3"/><path d="M17 7l7 17-7-4-7 4z" fill="#fff"/></svg>';
+const carSvg = '<svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#0b1f4d" stroke="#fff" stroke-width="3"/><path d="M17 7l7 17-7-4-7 4z" fill="#fff"/></svg>';
 
 // The engine's optional display capability is loaded only when the stacked engine is present.
 // A standalone UI draft or a failed module load can still draw the raw GPS position.
@@ -39,9 +39,11 @@ export function driveMarkerPoint(state, fix, road, select, demo = false) {
 // demos, and cap a gap to one second so GPS recovery cannot jump several zoom levels.
 export function createDriveCamera() {
   const cam = createCamera();
-  let clock = 0, last = null, zoom = cam.update({speedMps:0, stepType:'depart', t:clock}).zoom;
+  let clock = 0, last = null, view = cam.update({speedMps:0, stepType:'depart', t:clock}), zoom = view.zoom;
   return {
     get zoom() { return zoom; },
+    // Full view for the 3D map: zoom, heading-up bearing and tilt.
+    get view() { return view; },
     update(state, fix, live, route, now) {
       if (!state?.fixAccepted || state.gps !== 'ok' || !Number.isFinite(now)) return zoom;
       if (last !== null && now < last) return zoom;
@@ -55,8 +57,9 @@ export function createDriveCamera() {
       const i = state.segIndex, geometry = route?.geometry;
       const routeBearing = onRoute && Number.isInteger(i) && geometry?.[i] && geometry?.[i+1] ?
         bearing(geometry[i], geometry[i+1]) : undefined;
-      zoom = cam.update({speedMps, heading, toManeuverM:onRoute ? state.toManeuverM : undefined,
-        stepType:step?.type ?? 'continue', modifier:step?.modifier ?? step?.mod, routeBearing, t:clock}).zoom;
+      view = cam.update({speedMps, heading, toManeuverM:onRoute ? state.toManeuverM : undefined,
+        stepType:step?.type ?? 'continue', modifier:step?.modifier ?? step?.mod, routeBearing, t:clock});
+      zoom = view.zoom;
       return zoom;
     }
   };
@@ -286,8 +289,8 @@ export function createMapView(el,initialTheme='day') {
       });
       const r = routes[sel];
       previewRoute = r;
-      routeCase = L.polyline(r.geometry, {color: '#193d80', weight: 11, opacity: .95, lineJoin: 'round'}).addTo(map);
-      routeLine = L.polyline(r.geometry, {color: r.trafficAware?'#8a97a7':'#3677f5', weight: 6.5, opacity: 1, lineJoin: 'round'}).addTo(map);
+      routeCase = L.polyline(r.geometry, {color: '#0b1f4d', weight: 11, opacity: .95, lineJoin: 'round'}).addTo(map);
+      routeLine = L.polyline(r.geometry, {color: r.trafficAware?'#8a97a7':'#2f6fed', weight: 6.5, opacity: 1, lineJoin: 'round'}).addTo(map);
       drawTraffic(r);
     },
     // Starting the selected preview does not require rebuilding its two full polylines.
@@ -309,8 +312,8 @@ export function createMapView(el,initialTheme='day') {
       for (const l of [routeCase, routeLine, doneLine]) if (l) map.removeLayer(l);
       routeCase = routeLine = doneLine = null;
       if (!route) return;
-      routeCase = L.polyline(route.coords, {color: '#193d80', weight: 11, opacity: .95, lineJoin: 'round'}).addTo(map);
-      routeLine = L.polyline(route.coords, {color: traffic&&route.trafficAware?'#8a97a7':'#3677f5', weight: 6.5, opacity: 1, lineJoin: 'round'}).addTo(map);
+      routeCase = L.polyline(route.coords, {color: '#0b1f4d', weight: 11, opacity: .95, lineJoin: 'round'}).addTo(map);
+      routeLine = L.polyline(route.coords, {color: traffic&&route.trafficAware?'#8a97a7':'#2f6fed', weight: 6.5, opacity: 1, lineJoin: 'round'}).addTo(map);
       drawTraffic(route,traffic);
     },
     refreshTraffic(route,alongM) { if(trafficEnabled)drawTraffic(route,true,alongM); },
@@ -318,7 +321,7 @@ export function createMapView(el,initialTheme='day') {
       const show=!!(enabled&&route?.trafficAware);
       if(show!==trafficEnabled) {
         drawTraffic(route,show,alongM);
-        routeLine?.setStyle({color:show?'#8a97a7':'#3677f5'});
+        routeLine?.setStyle({color:show?'#8a97a7':'#2f6fed'});
       }
     },
     // grey out the part already driven
@@ -360,8 +363,8 @@ export function miniMap(el, path, fallback) {
   if (!line || line.length < 2) { el.classList.add('hide'); return null; }
   const m = L.map(el, {zoomControl: false, attributionControl: true, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, touchZoom: false, tap: false});
   L.tileLayer(SERVICES.tiles, {maxZoom: 19, attribution: ATTR}).addTo(m);
-  L.polyline(line, {color: '#193d80', weight: 7}).addTo(m);
-  const pl = L.polyline(line, {color: '#3677f5', weight: 4}).addTo(m);
+  L.polyline(line, {color: '#0b1f4d', weight: 7}).addTo(m);
+  const pl = L.polyline(line, {color: '#2f6fed', weight: 4}).addTo(m);
   L.marker(line[0], {icon: L.divIcon({className: '', html: '<div class="startm"></div>', iconSize: [14, 14], iconAnchor: [7, 7]})}).addTo(m);
   L.marker(line[line.length - 1], {icon: L.divIcon({className: '', html: '<div class="pinm"></div>', iconSize: [28, 28], iconAnchor: [14, 28]})}).addTo(m);
   m.fitBounds(pl.getBounds(), {padding: [24, 24]});
