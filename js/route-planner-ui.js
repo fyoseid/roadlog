@@ -47,3 +47,27 @@ export function plannerView(p,cats,full=false) {
     <label>Local date and time <input type="datetime-local" data-planner="date" value="${f.esc(p.date)}"></label>
     <button class="ghost" data-act="planner-time" ${when.loading?'disabled':''}>Calculate estimate</button><div role="status">${when.loading?'<p class="fine">Calculating…</p>':when.error?`<p class="fine">${f.esc(when.error)}</p>`:timeResult(when.result)}</div></section>`;
 }
+
+// Active trip changes require actual fresh, accepted and stationary GPS,
+// plus the user's explicit acknowledgement in the dialog. Speed is not proof of parking.
+export function driveStopReady(d, now) {
+  const s=d?.latestState, fix=d?.latestFix;
+  return !!d && !d.demo && !d.gate?.busy && d.latestStateRoute===d.route &&
+    d.stopFixAccepted===true && s?.gps==='ok' && s.routeState==='on_route' && !s.arrived &&
+    Number.isFinite(s.alongM) && Number.isFinite(fix?.t) && now-fix.t>=-1000 && now-fix.t<=3000 &&
+    Number.isFinite(fix.lat) && Number.isFinite(fix.lon) && Number.isFinite(fix.speed) && fix.speed>=0 && fix.speed<0.5;
+}
+export function driveStopPlan(route, fromM, place, remaining, roundTrip) {
+  if (!Number.isFinite(place?.alongM) || place.alongM<fromM || remaining.length>=8 || (roundTrip && !remaining.length)) return null;
+  if ((route.stops??[]).some(s=>s[0]===place.lat&&s[1]===place.lon)) return null;
+  const p=stopsWithPlace(route,fromM,place);
+  // The navigator's passed-stop tolerance differs from the corridor engine.
+  // In the disagreement zone, do not risk reintroducing a visited stop.
+  if (!sameStops(p.stops.filter((_,i)=>i!==p.insertAt),remaining)) return null;
+  if (roundTrip && p.insertAt>=remaining.length) return null;
+  return p;
+}
+export function driveStopResults(results) {
+  if (!results.length) return '<p>No eligible stops found ahead.</p>';
+  return '<ol>'+results.map((r,i)=>'<li><b>'+f.esc(r.name||'Mapped place')+'</b><p class="fine">'+f.dist(r.aheadM)+' ahead · '+(r.error?'Estimate unavailable':('+'+Math.ceil(r.addedS/60)+' min · +'+f.dist(r.addedM)+' · arrive '+dateTime(r.etaMs)+(r.trafficAware?'':' (no live traffic)')))+'</p>'+(r.error?'':'<button type="button" data-drive-stop-add="'+i+'">Add stop</button>')+'</li>').join('')+'</ol>';
+}
