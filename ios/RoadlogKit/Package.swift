@@ -7,6 +7,6 @@ let package = Package(
     products: [.library(name: "RoadlogKit", targets: ["RoadlogKit"])],
     targets: [
         .target(name: "RoadlogKit"),
-        .testTarget(name: "RoadlogKitTests", dependencies: ["RoadlogKit"], resources: [.copy("Resources/roadlog-engine.js"), .copy("Resources/golden.json")]),
+        .testTarget(name: "RoadlogKitTests", dependencies: ["RoadlogKit"], resources: [.copy("Resources/roadlog-engine.js"), .copy("Resources/golden.json"), .copy("Resources/drives")]),
     ]
 )

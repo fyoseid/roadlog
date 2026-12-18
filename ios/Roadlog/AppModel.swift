@@ -40,6 +40,13 @@ final class AppModel: ObservableObject {
     @Published var timeNote: String?
     // Where you left the car (step 8)
     @Published var parked: ParkedCar?
+    // Drive recorder (step 2): saves real drives so they can be replayed in the tests.
+    @Published var recordDrives = UserDefaults.standard.bool(forKey: "roadlog.recordDrives") {
+        didSet { UserDefaults.standard.set(recordDrives, forKey: "roadlog.recordDrives") }
+    }
+    @Published var recordedDrives: [URL] = []
+    private var recording: DriveRecording?
+    private var plannedFrom: [Double]?
     private let parkedStore = ParkedCarStore()
 
     let location = LocationService()
@@ -57,6 +64,7 @@ final class AppModel: ObservableObject {
         location.start()
         refreshReports()
         parked = parkedStore.load()
+        refreshRecordings()
     }
 
     var route: PlannedRoute? { routes.indices.contains(selected) ? routes[selected] : nil }
@@ -88,6 +96,7 @@ final class AppModel: ObservableObject {
         guard let engine, let dest = destination?.placemark.coordinate else { return }
         guard let here = location.last?.coordinate else { message = "Waiting for your location…"; return }
         planning = true; routes = []; selected = 0; message = nil; resetTools()
+        plannedFrom = [here.latitude, here.longitude]
         defer { planning = false }
         do {
             let plan = try await engine.planRoutes(from: [here.latitude, here.longitude], to: [dest.latitude, dest.longitude],
@@ -186,6 +195,13 @@ final class AppModel: ObservableObject {
             activeRoute = try engine.startDrive(routeIndex: selected, destinationName: roundTrip ? "your start" : (destination?.name ?? "your destination"))
         } catch { message = "Couldn't start: \(error)"; return }
         isDemo = demo; drive = nil; driveStart = Date(); mode = .driving
+        recording = nil
+        if recordDrives, !demo, let from = plannedFrom, let d = destination?.placemark.coordinate {
+            recording = DriveRecording(startedAt: Date().timeIntervalSince1970 * 1000, traffic: RoutingClient.trafficConfigured,
+                                       plan: .init(from: from, to: [d.latitude, d.longitude], stops: stops.map { [$0.lat, $0.lon] }, roundTrip: roundTrip,
+                                                   routeIndex: selected, destName: roundTrip ? "your start" : (destination?.name ?? "your destination")),
+                                       responses: engine.responseLog.responses)
+        }
         UIApplication.shared.isIdleTimerDisabled = true
         camera = .userLocation(followsHeading: true, fallback: .automatic)
         if demo { startDemo() } else { location.beginDrive() }
@@ -196,6 +212,7 @@ final class AppModel: ObservableObject {
         demoTimer?.invalidate(); demoTimer = nil
         location.endDrive(); speech.stop()
         UIApplication.shared.isIdleTimerDisabled = false
+        saveRecording()
         let summary = engine?.endDrive()
         if arrived, !isDemo, let s = summary, let dest = destination?.placemark.coordinate {
             let trip = Trip(destName: destination?.name ?? "Destination", lat: dest.latitude, lon: dest.longitude, departedAt: driveStart,
@@ -214,6 +231,31 @@ final class AppModel: ObservableObject {
         if !arrived { destination = nil; routes = [] }
         camera = .userLocation(fallback: .automatic)
     }
+
+    // MARK: Drive recorder
+
+    private static var drivesDir: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("drives", isDirectory: true)
+    }
+    /// Writes the drive being recorded to Documents/drives/drive-<date>.json, with every route answer.
+    private func saveRecording() {
+        guard var rec = recording, let engine else { return }
+        recording = nil
+        guard rec.events.contains(where: { $0.fix != nil }) else { return }
+        rec.responses = engine.responseLog.responses
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmm"; f.locale = Locale(identifier: "en_US_POSIX")
+        let url = Self.drivesDir.appendingPathComponent("drive-\(f.string(from: driveStart)).json")
+        do {
+            try FileManager.default.createDirectory(at: Self.drivesDir, withIntermediateDirectories: true)
+            try rec.json().write(to: url, options: .atomic)
+            refreshRecordings()
+        } catch { show("Couldn't save the drive recording.") }
+    }
+    func refreshRecordings() {
+        let files = (try? FileManager.default.contentsOfDirectory(at: Self.drivesDir, includingPropertiesForKeys: nil)) ?? []
+        recordedDrives = files.filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
+    func deleteRecording(_ url: URL) { try? FileManager.default.removeItem(at: url); refreshRecordings() }
 
     func clearParked() { parkedStore.clear(); parked = nil }
 
@@ -237,6 +279,7 @@ final class AppModel: ObservableObject {
     private func handleFix(_ fix: Fix, fromDemo: Bool) {
         guard mode == .driving, fromDemo == isDemo, let engine else { return }
         guard let u = engine.update(fix) else { return }
+        if !fromDemo { recording?.add(fix: fix, said: u.say) }
         drive = u
         if let cam = u.camera {
             // Driving camera from the engine: closer near turns, wider at speed, heading-up with 3D tilt.
@@ -257,11 +300,14 @@ final class AppModel: ObservableObject {
         show("Finding a new route…")
         Task {
             defer { rerouting = false }
+            // Recorded when the new route takes effect (or fails), so a replay switches routes at the same fix.
             do {
-                guard let r = try await engine.reroute(from: [fix.lat, fix.lon], heading: fix.heading) else { return }
+                let r = try await engine.reroute(from: [fix.lat, fix.lon], heading: fix.heading)
+                recording?.add(reroute: [fix.lat, fix.lon], heading: fix.heading)
+                guard let r else { return }
                 activeRoute = r; speech.say("Route updated")
             }
-            catch { show("Couldn't update the route. Keep following the road.") }
+            catch { recording?.add(reroute: [fix.lat, fix.lon], heading: fix.heading); show("Couldn't update the route. Keep following the road.") }
         }
     }
 
