@@ -2,7 +2,8 @@
 import {SERVICES} from './config.js';
 import {roadlogStyle} from './mapstyle.js';
 import {signVisual} from './road-sign-ui.js';
-import {pointAt, hav} from './geo.js';
+import {pointAt, hav, bearing} from './geo.js';
+import {createCamera} from './nav/camera.js';
 import {trafficSnapshot} from './ui.js';
 
 const ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · <a href="https://project-osrm.org">OSRM</a> · <a href="https://photon.komoot.io">Photon</a>';
@@ -31,6 +32,39 @@ export function driveMarkerPoint(state, fix, road, select, demo = false) {
   const roadSnap = !demo && state.routeState !== 'on_route' ? (road?.snap?.(fix) ?? null) : null;
   const point = select(state, fix, roadSnap)?.point;
   return valid(point) ? point : raw;
+}
+
+// One presentation camera per drive. Use real render time even during accelerated
+// demos, and cap a gap to one second so GPS recovery cannot jump several zoom levels.
+export function createDriveCamera() {
+  const cam = createCamera();
+  let clock = 0, last = null, zoom = cam.update({speedMps:0, stepType:'depart', t:clock}).zoom;
+  return {
+    get zoom() { return zoom; },
+    update(state, fix, live, route, now) {
+      if (!state?.fixAccepted || state.gps !== 'ok' || !Number.isFinite(now)) return zoom;
+      if (last !== null && now < last) return zoom;
+      clock += last === null ? 0 : Math.min(1000, now-last);
+      last = now;
+      const onRoute = state.routeState === 'on_route';
+      const step = onRoute ? state.step : null;
+      const speedMps = Number.isFinite(fix?.speed) && fix.speed >= 0 && fix.speed <= 67 ? fix.speed :
+        Number.isFinite(live?.currentMs) && live.currentMs >= 0 && live.currentMs <= 67 ? live.currentMs : 0;
+      const heading = Number.isFinite(fix?.heading) ? fix.heading : live?.heading;
+      const i = state.segIndex, geometry = route?.geometry;
+      const routeBearing = onRoute && Number.isInteger(i) && geometry?.[i] && geometry?.[i+1] ?
+        bearing(geometry[i], geometry[i+1]) : undefined;
+      zoom = cam.update({speedMps, heading, toManeuverM:onRoute ? state.toManeuverM : undefined,
+        stepType:step?.type ?? 'continue', modifier:step?.modifier ?? step?.mod, routeBearing, t:clock}).zoom;
+      return zoom;
+    }
+  };
+}
+
+export function followDriveCamera(map, point, zoom, animatePan = true) {
+  if (!point || !Number.isFinite(zoom)) return;
+  if (Math.abs(map.getZoom() - zoom) > 0.001) map.setView(point, zoom, {animate:true});
+  else map.panTo(point, {animate:animatePan, duration:.5});
 }
 
 // One-way failover: never repeatedly initialize a failing WebGL context.
@@ -173,7 +207,7 @@ export function createMapView(el) {
       }
     },
     clearMe() { if (me) map.removeLayer(me); if (acc) map.removeLayer(acc); me = acc = null; },
-    setNavMode(on) { navMode = on; if (acc && on) { map.removeLayer(acc); acc = null; } if (me) me.setIcon(on ? carIcon() : dotIcon); },
+    setNavMode(on) { navMode = on; map.options.zoomSnap = on ? 0 : 1; if (acc && on) { map.removeLayer(acc); acc = null; } if (me) me.setIcon(on ? carIcon() : dotIcon); },
     setDest(d) { if (dest) map.removeLayer(dest); dest = d ? L.marker([d.lat, d.lon], {icon: pinIcon, keyboard: false, interactive: false}).addTo(map) : null; },
     setStops(stops) {
       if(stopsLayer)map.removeLayer(stopsLayer);

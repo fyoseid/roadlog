@@ -16,7 +16,7 @@ import {createNavigator} from './nav/progress.js';
 import {createSpokenGuidance} from './speech.js';
 import {createSession} from './trip.js';
 import {createSim} from './sim.js';
-import {createMapView, miniMap, loadMarkerSelector, driveMarkerPoint} from './mapview.js';
+import {createMapView, miniMap, loadMarkerSelector, driveMarkerPoint, createDriveCamera, followDriveCamera} from './mapview.js';
 import {voice} from './voice.js';
 import * as ui from './ui.js';
 import * as f from './format.js';
@@ -580,7 +580,7 @@ async function startDrive(demo) {
   const clock = demo ? () => sim.t : () => Date.now();
   const origin = {lat: +routeOrigin.ll[0].toFixed(5), lon: +routeOrigin.ll[1].toFixed(5), label: demo ? 'Demo start' : 'Your location'};
   drive = {demo, sim, hist, destination, roundTrip:plannedRoundTrip, session: createSession({kind, route, dest:destination, origin, clock}), route, gate: createRerouteGate({demo}),
-    nav: createNavigator(route, NAV), guide: createSpokenGuidance({voice}), gps: null, gotFix: false, arriveHits: 0, watch: null};
+    camera: createDriveCamera(), nav: createNavigator(route, NAV), guide: createSpokenGuidance({voice}), gps: null, gotFix: false, arriveHits: 0, watch: null};
   syncReportSafety();
   const owner=drive;
   drive.road=roadInfo.createRoadInfo({onUpdate:()=>{if(drive===owner)updateRoad();}});
@@ -594,6 +594,7 @@ async function startDrive(demo) {
   show('top', false); show('fabs', false); show('banner', true); show('navbar', true); showRouteInfo('', route); show('mute', true); renderMute();
   follow = true; show('recenter', false);
   mv.setNavMode(true);
+  mv.map.setView(!demo && current ? [current.lat, current.lon] : route.geometry[0], drive.camera.zoom);
   if(demo || current) voice.say(routing.stepText(route.steps[0], destination.name), {protect: true});   // the first turn cue waits for it to finish
   if (demo) { show('simbar', true); setSimButtons(4); sim.start(); }
   else {
@@ -604,7 +605,6 @@ async function startDrive(demo) {
     if(!d)return;
     d.watch = setInterval(() => { if (drive === d) watchTick(d); }, 1000);
   }
-  mv.map.setView(!demo && current ? [current.lat, current.lon] : route.geometry[0], 17);
   const started=drive;
   try { if (navigator.wakeLock) {const lock=await navigator.wakeLock.request('screen'); if(drive===started)wakeLock=lock;else lock.release();} } catch (e) {}
 }
@@ -661,10 +661,9 @@ function onDriveFix(fix) {
     let lo=0,hi=r.cum.length-1;while(hi-lo>1){const mid=(lo+hi)>>1;if(r.cum[mid]<=st.alongM)lo=mid;else hi=mid;}
     mv.setProgress(r,lo,pointAt(r,st.alongM),st.alongM);
   }
-  if (follow) {
-    const z = live.currentMs > 25 ? 15 : live.currentMs > 14 ? 16 : 17;
-    if (mv.map.getZoom() !== z) mv.map.setView(displayPoint, z, {animate: true}); else mv.map.panTo(displayPoint, {animate: !drive.demo || drive.sim.x < 12, duration: .5});
-  }
+  const zoom = drive.camera.update(st, fix, live, r, performance.now());
+  drive.cameraPoint = displayPoint;
+  if (follow) followDriveCamera(mv.map, displayPoint, zoom, !drive.demo || drive.sim.x < 12);
   }
   // Arrival: the navigator's route-progress check, confirmed by the raw position being near the
   // route end or the destination pin on two fixes in a row (one GPS jump can't end the trip).
@@ -838,7 +837,7 @@ $('endbtn').addEventListener('click', () => {
   if (route && dest) { chooseDest(dest,true); }
 });
 mv.map.on('dragstart', () => { if (drive) { follow = false; show('recenter', true); } });
-$('recenter').addEventListener('click', () => { follow = true; show('recenter', false); const l = drive?.session.tracker.last; if (l) mv.map.setView([l.lat, l.lon], 17); });
+$('recenter').addEventListener('click', () => { follow = true; show('recenter', false); if (drive?.cameraPoint) followDriveCamera(mv.map, drive.cameraPoint, drive.camera.zoom); });
 $('locbtn').addEventListener('click', () => {
   if (freshMe()) mv.map.setView([me.lat, me.lon], 16);
   else toast(gpsDenied ? 'Location is off. Turn it on in your browser settings for this site.' : 'Looking for your location…', 5000);
