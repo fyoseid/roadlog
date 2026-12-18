@@ -1,6 +1,6 @@
 // Everything Leaflet: the main map, markers, the route line and the small report map.
 import {SERVICES} from './config.js';
-import {roadlogStyle} from './mapstyle.js';
+import {roadlogStyle, applyVectorTheme} from './mapstyle.js';
 import {signVisual} from './road-sign-ui.js';
 import {pointAt, hav} from './geo.js';
 import {trafficSnapshot} from './ui.js';
@@ -49,7 +49,7 @@ export function startVectorBasemap({loadStyle, mount, remove, onReady, onFallbac
     const gl=layer.getMaplibreMap();
     const loaded=()=>{
       if(failed||ready)return;
-      ready=true;clearTimeout(timer);onReady();
+      ready=true;clearTimeout(timer);onReady(gl);
     };
     gl.on('load',loaded);
     // An initial error may prevent load from ever firing. After load, a
@@ -99,7 +99,7 @@ export function roadSignMarkerPoint(sign, route) {
   } catch { return raw; }
 }
 
-export function createMapView(el) {
+export function createMapView(el,initialTheme='day') {
   const container = typeof el === 'string' ? document.getElementById(el) : el;
   const map = L.map(container, {zoomControl: false}).setView([39.5, -98.35], 4);
   // base map: Roadlog's vector style when the phone supports it, else the classic OSM tiles (toned down in CSS)
@@ -112,14 +112,15 @@ export function createMapView(el) {
     if (!map.hasLayer(raster)) raster.addTo(map);
   };
   showRaster();
-  let base = 'raster';
+  let base = 'raster', theme=initialTheme, dayStyle=null, vectorMap=null, vectorControl=null;
+  const applyTheme=()=>{if(vectorMap&&dayStyle){try{applyVectorTheme(vectorMap,dayStyle,theme);}catch{vectorControl?.fail();}}};
   if (window.L?.maplibreGL && window.maplibregl && hasWebGL()) {
-    startVectorBasemap({
-      loadStyle: roadlogStyle,
+    vectorControl=startVectorBasemap({
+      loadStyle: async()=>{dayStyle=await roadlogStyle();return structuredClone(dayStyle);},
       mount: style => L.maplibreGL({style, attribution: VECTOR_ATTR, interactive: false}).addTo(map),
       remove: gl => { if (map.hasLayer(gl)) map.removeLayer(gl); },
-      onReady: () => { base = 'vector'; container.classList.remove('raster'); map.removeLayer(raster); },
-      onFallback: () => { base = 'raster'; showRaster(); },
+      onReady: gl => { vectorMap=gl; applyTheme(); if(!vectorMap)return; base = 'vector'; container.classList.remove('raster'); map.removeLayer(raster); },
+      onFallback: () => { vectorMap=null; base = 'raster'; showRaster(); },
     });
   }
   let resultsLayer = null, resultMarkers = [], altLines = [], roadLayer = null, stopsLayer = null;
@@ -140,6 +141,7 @@ export function createMapView(el) {
   const place = (layer, key) => { if (!layer) return; if (shown[key]) layer.addTo(map); else map.removeLayer(layer); };
   return {
     map,
+    setTheme(next) { if(next===theme)return; theme=next; applyTheme(); },
     setMe(ll, accuracy, hdg) {
       if (hdg != null) heading = hdg;
       const icon = navMode ? carIcon() : dotIcon;

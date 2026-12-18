@@ -61,3 +61,24 @@ export async function roadlogStyle() {
   const at = style.layers.findIndex(l => l.id === 'highway_minor');
   return style;
 }
+
+// Original low-glare palette. Shape, width, layer order and labels are unchanged.
+export function nightPaint(layer) {
+  const id=String(layer.id||'').toLowerCase();
+  const land='#172331', water='#132c40', park='#203a34', line='#435469', text='#aebdd0', halo='#152231';
+  if(layer.type==='background')return {'background-color':land};
+  if(layer.type==='fill')return {'fill-color':/water/.test(id)?water:/park|wood|grass|forest/.test(id)?park:/building/.test(id)?'#2a3c4e':/residential/.test(id)?'#1d2b39':land,
+    ...(layer.paint?.['fill-outline-color']!=null?{'fill-outline-color':'#384a5d'}:{})};
+  if(layer.type==='line')return {'line-color':/water/.test(id)?'#294c63':/motorway/.test(id)?(/cas|tunnel/.test(id)?'#725a3c':'#b79a64'):/rail/.test(id)?'#3a4655':/cas|boundary/.test(id)?'#2d3d50':line};
+  if(layer.type==='symbol'&&layer.layout?.['text-field'])return {'text-color':/water/.test(id)?'#82a9c0':text,'text-halo-color':halo};
+  return {};
+}
+// Restore original paint values exactly when returning to day; null resets defaults.
+export function applyVectorTheme(gl, dayStyle, theme) {
+  for(const layer of dayStyle.layers){
+    if(!gl.getLayer(layer.id))continue;
+    for(const [property,color] of Object.entries(nightPaint(layer))){
+      gl.setPaintProperty(layer.id,property,theme==='night'?color:(layer.paint?.[property]??null));
+    }
+  }
+}
