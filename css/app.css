@@ -396,3 +396,7 @@ body.driving #reportfab{left:auto;right:12px;bottom:calc(var(--nav-h) + 128px)}
 :root[data-appearance=night] .build-version{text-shadow:none}
 :root[data-appearance=night] .resm:not(.on):not(.stop-marker){background:#233750;color:#dce9ff;border-color:#a7c6ff}
 :root[data-appearance=night] .danger{color:var(--bad);border-color:#784750}
+/* Parked planning tools: keep date and category inputs usable on narrow screens. */
+.route-planner label{display:block;margin:8px 0;color:var(--ink);font-size:13px}
+.route-planner select,.route-planner input{display:block;box-sizing:border-box;width:100%;min-width:0;min-height:44px;margin-top:4px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--soft);color:var(--ink);font:inherit;font-size:16px}
+.route-planner>.ghost{width:100%}.route-planner li .planner-add{font-size:13px;padding:8px;white-space:nowrap}

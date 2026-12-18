@@ -21,6 +21,9 @@ import {voice} from './voice.js';
 import * as ui from './ui.js';
 import * as f from './format.js';
 import * as search from './search.js';
+import {ALONG,corridor,placesAlong,addedTimes} from './nav/along.js';
+import {leaveBy,planArrive} from './nav/leaveby.js';
+import * as plannerUI from './route-planner-ui.js';
 import * as places from './places.js';
 import {createReports, reportsAhead, REPORT_TYPES, ageText} from './reports.js';
 
@@ -59,6 +62,7 @@ const hudEl = {banner: $('banner'), arrow: $('arrow'), bdist: $('bdist'), binstr
 let me = null;
 const freshMe = () => me && Number.isFinite(me.t) && Date.now()-me.t>=-1000 && Date.now()-me.t< NAV.gpsLostS*1000 && me.acc>=0 && me.acc<=NAV.weakAccuracyM ? me : null;          // latest real GPS position
 let dest = null, route = null, routeOrigin = null, routeSet = null, routeSel = 0, routeReq = null;
+let planner = null;
 let plannedStops = [], addingStop = false, activeRouteTemplate = null;
 let plannedRoundTrip=false, plannedOrigin=null;
 const supportsPlans=typeof routing.planRoutes==='function'&&typeof routing.roundTripPlan==='function'&&typeof routing.reversePlan==='function';
@@ -209,7 +213,7 @@ let follow = true, gpsDenied = false, firstFix = true, wakeLock = null, mini = n
 let toastT;
 function toast(msg, ms = 3500) { const t = $('toast'); t.textContent = msg; t.classList.remove('hide'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hide'), ms); }
 let sheetOpen = null;
-function sheet(id) { if(id!==sheetOpen) { if(id) $(id).classList.remove('expanded','collapsed'); sheetOpen=id; } for (const s of ['preview', 'trips', 'report', 'list']) show(s, s === id); if (id !== 'list') show('areabtn', false); placeFabs(); }
+function sheet(id) { if(id!=='preview')resetPlanner(); if(id!==sheetOpen) { if(id) $(id).classList.remove('expanded','collapsed'); sheetOpen=id; } for (const s of ['preview', 'trips', 'report', 'list']) show(s, s === id); if (id !== 'list') show('areabtn', false); placeFabs(); }
 function placeFabs() {
   syncReportSafety();
   const open = ['preview', 'trips', 'report', 'list'].find(s => !$(s).classList.contains('hide'));
@@ -494,8 +498,90 @@ function renderPreview(extra = {}) {
   const from = freshMe() ? hav([me.lat, me.lon], [dest.lat, dest.lon]) : null;
   $('preview').innerHTML = ui.preview({dest, route, routes: routeSet?.routes || [], sel: routeSel, startReal: plannedOrigin?ui.atPlannedStart(sp,freshMe()):sp.real || !!freshMe(), hist, pattern: timePattern(hist), prediction, trafficAgeMs:ui.trafficDataAge(route,null,routeSet?.requestedAt), demoHere, saved: places.isSaved(dest), fromM: from,
     gpsNote: plannedOrigin&&!ui.atPlannedStart(sp,freshMe()) ? (freshMe()?'Start navigation when you are near the planned start, or use your current location as the start.':'Turn on location and move near the planned start to navigate.') : sp.real ? '' : sp.manual ? 'This route starts from the point you picked. Turn on location to navigate for real.' : (gpsDenied ? 'Location is off, so this route starts from the middle of the map. Long-press the map to pick your start, or turn on location to navigate.' : 'Waiting for your location, so this route starts from the middle of the map.'), error: routeError, stops:supportsStops?plannedStops:null, addingStop, avoid:supportsAvoid?plannedAvoid:null, routeTemplate:activeRouteTemplate, planOptions:supportsPlans?{roundTrip:plannedRoundTrip,fixed:!!plannedOrigin,originName:(sp.name==='Your location'?'Selected starting point':sp.name)+' ('+sp.ll.map(v=>v.toFixed(5)).join(', ')+')',hasGps:!!freshMe()}:null, ...extra});
+  if (route && !addingStop && !drive) {
+    if (!planner || planner.route!==route) {
+      resetPlanner();
+      planner={route,category:'fuel',mode:'arrive_by',date:plannerUI.localInput(Date.now()+3600000),along:{},when:{}};
+    }
+    $('preview').insertAdjacentHTML('beforeend',plannerUI.plannerView(planner,search.CATEGORIES,plannedStops.length>=(plannedRoundTrip?7:8)));
+  }
   placeFabs();
 }
+function resetPlanner() {
+  planner?.along?.ctl?.abort(); planner?.when?.ctl?.abort(); planner=null;
+}
+const plannerParked=()=>!drive && !addingStop && sheetOpen==='preview' && !(freshMe()?.speed>=1);
+const currentPlanner=(p,key,ctl)=>planner===p && p.route===route && !drive && !addingStop && sheetOpen==='preview' && p[key].ctl===ctl && !ctl.signal.aborted;
+function plannerError(e) {
+  return e.code==='plan_mismatch'?'Cannot verify stops or avoid choices for this estimate. Try again.':'Could not calculate an estimate. Try again.';
+}
+async function runPlanner(key) {
+  const p=planner;
+  if (!p || !plannerParked()) {toast('Use route planning while parked.');return;}
+  if (p[key].loading) return;
+  const plan=ui.previewPlan(routeOrigin,dest,plannedStops,plannedRoundTrip), avoid=plannedAvoid.slice(), now=Date.now();
+  const ctl=new AbortController(), state=p[key]={ctl,loading:true};
+  const checked=async opts=>plannerUI.checkedSet(opts,await provider.route(opts));
+  renderPreview();
+  try {
+    if(key==='along') {
+      if(plannedStops.length>=(plannedRoundTrip?7:8))throw new Error('full');
+      const cat=search.CATEGORIES.find(c=>c.id===p.category);
+      const raw=await search.searchCorridor(cat,corridor(route,0),ALONG.bufferM,ctl.signal);
+      if(!currentPlanner(p,key,ctl))return;
+      const candidates=placesAlong(p.route,raw,0).filter(r=>plannerUI.canInsert(p.route,r,plannedRoundTrip,plannedStops));
+      let baselineProvider=null;
+      const sets=new Map();
+      const compare=async opts=>{
+        const set=await checked(opts);
+        if(baselineProvider===null)baselineProvider=set.provider;
+        if(set.provider!==baselineProvider)throw Object.assign(new Error('Provider changed'),{code:'plan_mismatch'});
+        sets.set(JSON.stringify(opts.stops),set);
+        return set;
+      };
+      state.results=candidates.length?(await addedTimes({...plan,route:p.route,fromM:0,avoid,now,signal:ctl.signal},candidates,compare)).results:[];
+      state.sets=sets; state.at=now;
+    } else {
+      const when=plannerUI.futureTime(p.date,now);
+      if(when===null){state.error='Choose a valid date and time in the future.';return;}
+      const history=!plannedRoundTrip&&!plan.stops.length?oneWayTrips('real'):[];
+      const predict=(date,seconds)=>predictTrip(history,plan.destination[0],plan.destination[1],new Date(date),seconds);
+      if(p.mode==='arrive_by') state.result=await leaveBy({...plan,arriveBy:when,avoid,now,signal:ctl.signal},checked,predict);
+      else {
+        const set=await checked({...plan,avoid,signal:ctl.signal,alternatives:false,...(when-now>=60000?{departAt:when}:{})});
+        const routeS=set.routes[0].durationS;
+        state.result=planArrive({departAt:when,routeS,forecast:set.departAt===when,personal:predict(when,routeS)});
+      }
+    }
+  } catch(e) {state.error=plannerError(e);}
+  finally {if(currentPlanner(p,key,ctl)){state.loading=false;renderPreview();}}
+}
+function addPlannerStop(index) {
+  const p=planner, state=p?.along, r=state?.results?.[index];
+  if(!plannerParked()){toast('Use route planning while parked.');return;}
+  if(!r||r.error||!state.sets||Date.now()-state.at>120000||!plannerUI.canInsert(route,r,plannedRoundTrip,plannedStops)){toast('Search again for a fresh stop estimate.');return;}
+  const set=state.sets.get(JSON.stringify(r.stops));
+  try {
+    plannerUI.checkedSet({...ui.previewPlan(routeOrigin,dest,plannedStops,plannedRoundTrip),stops:r.stops,avoid:plannedAvoid},set);
+  } catch {toast('Route could not be verified. Search again.');return;}
+  plannedStops=(plannedRoundTrip?r.stops.slice(0,-1):r.stops).map(p=>p.slice());
+  activeRouteTemplate=null;
+  mv.setStops(plannedStops);
+  if(plannedRoundTrip)routing.markRoundTrip(set,dest.name);
+  routeSet=routing.labelRoutes(set);selectRoute(0,true);
+}
+$('preview').addEventListener('input',e=>{
+  if(!planner)return;
+  const k=e.target.dataset.planner;
+  if(!['category','mode','date'].includes(k))return;
+  if(planner[k]===e.target.value)return;
+  const key=k==='category'?'along':'when';
+  planner[key].ctl?.abort();planner[key]={};planner[k]=e.target.value;
+  const section=e.target.closest('.route-planner');
+  section.querySelector('[role=status]').replaceChildren();
+  const action=section.querySelector(k==='category'?'[data-act=planner-search]':'[data-act=planner-time]');
+  action.disabled=k==='category'&&plannedStops.length>=(plannedRoundTrip?7:8);
+});
 function updatePreviewTraffic() {
   if(drive||sheetOpen!=='preview'||!route)return;
   const age=ui.trafficDataAge(route,null,routeSet?.requestedAt);
@@ -507,6 +593,7 @@ setInterval(updatePreviewTraffic,30000);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')updatePreviewTraffic();});
 async function chooseDest(d, keepStops=false) {
   if(drive)return;
+  resetPlanner();
   cancelSearch(); addressReq?.abort();
   if(!keepStops){plannedRoundTrip=false;plannedOrigin=null;plannedStops=[];activeRouteTemplate=null;plannedAvoid=supportsAvoid?ui.readAvoid():[];} addingStop=false; mv.setStops(plannedStops);
   show('results',false); q.blur(); dest = d; routeError = null;
@@ -539,6 +626,7 @@ async function chooseDest(d, keepStops=false) {
   }
 }
 function selectRoute(i, fit) {
+  resetPlanner();
   routeError = null; routeSel = i; route = routeSet.routes[i];
   mv.drawRoutes(routeSet.routes, i, k => {if(!addingStop)selectRoute(k, false);});
   mv.setTrafficPresentation(route,ui.trafficFresh(ui.trafficDataAge(route,null,routeSet.requestedAt)));
@@ -551,6 +639,9 @@ function clearRoute() { plannedOrigin=null;plannedRoundTrip=false;activeRouteTem
 $('preview').addEventListener('click', e => {
   const button=e.target.closest('[data-act]');
   const a = button?.dataset.act;
+  if(a==='planner-search'){runPlanner('along');return;}
+  if(a==='planner-time'){runPlanner('when');return;}
+  if(a==='planner-add'){addPlannerStop(Number(button.dataset.index));return;}
   if(a==='round-trip'&&supportsPlans&&dest&&!addingStop){
     if(!plannedRoundTrip&&plannedStops.length>=8)return;
     plannedRoundTrip=!plannedRoundTrip;
@@ -566,7 +657,7 @@ $('preview').addEventListener('click', e => {
     plannedOrigin=null;chooseDest(dest,true);return;
   }
   if(a==='avoid-toggle'&&supportsAvoid&&dest){plannedAvoid=ui.toggleAvoid(plannedAvoid,button.dataset.avoid,!activeRouteTemplate);chooseDest(dest,true);return;}
-  if(a==='stop-add'&&supportsStops&&plannedStops.length<(plannedRoundTrip?7:8)){addingStop=true;dismissSearch();renderPreview();$('preview').classList.remove('expanded');toast('Tap the map to add a stop');return;}
+  if(a==='stop-add'&&supportsStops&&plannedStops.length<(plannedRoundTrip?7:8)){resetPlanner();addingStop=true;dismissSearch();renderPreview();$('preview').classList.remove('expanded');toast('Tap the map to add a stop');return;}
   if(a==='stop-cancel'){addingStop=false;renderPreview();return;}
   if(a?.startsWith('stop-')&&supportsStops&&dest){plannedStops=ui.editStops(plannedStops,a.slice(5),Number(button.dataset.index));chooseDest(dest,true);return;}
   if (a === 'close') { clearRoute(); mv.clearResults(); q.value = ''; show('clear', false); }
