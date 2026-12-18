@@ -10,6 +10,8 @@ import FoundationNetworking
 /// One drive at a time. Use from one thread (the app uses the main actor).
 public final class Engine {
     private let client: RoutingClient
+    /// The route service's answers since the last planRoutes (planning and reroutes only), for drive recordings.
+    public let responseLog: ResponseLog
     private let defaults: UserDefaults
     private var lastSet: RouteSet?
     private var drive: Drive?
@@ -32,7 +34,9 @@ public final class Engine {
     }
 
     public init(session: URLSession = .shared, defaults: UserDefaults = .standard) {
-        client = RoutingClient(session: session); self.defaults = defaults
+        let log = ResponseLog(); responseLog = log
+        var c = RoutingClient(session: session); c.log = log
+        client = c; self.defaults = defaults
     }
 
     static func nowMs() -> Double { Date().timeIntervalSince1970 * 1000 }
@@ -79,6 +83,8 @@ public final class Engine {
     /// Routes from `from` to `to` ([lat, lon]). Live traffic when a Mapbox token is set, else OSRM.
     /// A round trip goes to `to` (after any stops) and back to `from`. Throws RoutingError.
     public func planRoutes(from: [Double], to: [Double], stops: [[Double]] = [], avoid: [String] = [], roundTrip: Bool = false, heading: Double? = nil) async throws -> RoutePlan {
+        responseLog.reset(); responseLog.capture(true)
+        defer { responseLog.capture(false) }
         var set: RouteSet
         if roundTrip {
             let all = stops + [to]
@@ -139,6 +145,8 @@ public final class Engine {
         guard let d = drive else { return nil }
         let passed = d.last?.stopsPassed ?? 0
         let stops = Array(d.route.stops.dropFirst(max(0, min(passed, d.route.stops.count))))
+        responseLog.capture(true)
+        defer { responseLog.capture(false) }
         let set = try await rerouteRoutes(from: from, to: d.route.geometry[d.route.geometry.count - 1], heading: heading, stops: stops, avoid: d.route.avoidRequested)
         guard drive === d, let r = set.routes.first else { return nil }
         d.route = r

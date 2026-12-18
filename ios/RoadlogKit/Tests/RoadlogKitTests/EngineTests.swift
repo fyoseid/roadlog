@@ -9,13 +9,21 @@ final class StubProtocol: URLProtocol {
     nonisolated(unsafe) static var body = Data()
     nonisolated(unsafe) static var status = 200
     nonisolated(unsafe) static var requests: [URL] = []
+    /// When not nil, answers are taken from here in order (status 0 = network error) instead of body/status.
+    nonisolated(unsafe) static var queue: [(Int, Data)]? = nil
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         Self.requests.append(request.url!)
-        let response = HTTPURLResponse(url: request.url!, statusCode: Self.status, httpVersion: nil, headerFields: nil)!
+        var status = Self.status, body = Self.body
+        if Self.queue != nil {
+            guard !Self.queue!.isEmpty else { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)); return }
+            (status, body) = Self.queue!.removeFirst()
+            if status <= 0 { client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost)); return }
+        }
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Self.body)
+        client?.urlProtocol(self, didLoad: body)
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}

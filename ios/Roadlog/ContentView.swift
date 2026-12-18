@@ -5,6 +5,7 @@ import RoadlogKit
 struct ContentView: View {
     @EnvironmentObject var model: AppModel
     @State private var showReport = false
+    @State private var showRecorder = false
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -29,6 +30,8 @@ struct ContentView: View {
                     Button { showReport = true } label: { Image(systemName: "exclamationmark.triangle.fill").font(.title2).foregroundStyle(.orange) }
                         .frame(width: 52, height: 52).background(.regularMaterial, in: Circle())
                         .accessibilityLabel("Report a hazard or police")
+                        // Hidden: hold the report button to open the drive recorder (for testing the app).
+                        .simultaneousGesture(LongPressGesture(minimumDuration: 1.5).onEnded { _ in if model.mode != .driving { showRecorder = true } })
                     Spacer()
                     if model.mode == .driving {
                         Button { model.muted.toggle() } label: { Image(systemName: model.muted ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.title3) }
@@ -46,6 +49,7 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $showReport) { ReportSheet().presentationDetents([.medium]) }
+        .sheet(isPresented: $showRecorder) { RecorderSheet().environmentObject(model).presentationDetents([.medium, .large]) }
         .alert("Roadlog", isPresented: Binding(get: { model.message != nil && model.mode != .preview }, set: { if !$0 { model.message = nil } })) {
             Button("OK") { model.message = nil }
         } message: { Text(model.message ?? "") }
@@ -351,6 +355,36 @@ struct ArrivedCard: View {
             Button("Done") { model.doneArrived() }.buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
         }
         .padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20)).padding(.horizontal, 8)
+    }
+}
+
+/// Drive recorder (hidden; hold the report button). Saves real drives so Claude can replay them in tests.
+struct RecorderSheet: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Toggle("Record my drives", isOn: $model.recordDrives)
+                } footer: {
+                    Text("Saves each real drive on this phone: the route, every GPS position, and what the app said. Send a recording to have it replayed in Roadlog's tests. Demo drives are never recorded.")
+                }
+                Section("Recorded drives") {
+                    if model.recordedDrives.isEmpty { Text("None yet").foregroundStyle(.secondary) }
+                    ForEach(model.recordedDrives, id: \.self) { url in
+                        HStack {
+                            Text(url.deletingPathExtension().lastPathComponent).font(.callout)
+                            Spacer()
+                            ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }.accessibilityLabel("Send this recording")
+                        }
+                    }
+                    .onDelete { idx in for i in idx { model.deleteRecording(model.recordedDrives[i]) } }
+                }
+            }
+            .navigationTitle("Drive recorder").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+        }
     }
 }
 
