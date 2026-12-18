@@ -226,7 +226,7 @@ export function createMapView(el,initialTheme='day') {
   const pinIcon = L.divIcon({className: '', html: '<div class="pinm"></div>', iconSize: [28, 28], iconAnchor: [14, 28]});
   const resIcon = (i, on) => L.divIcon({className: '', html: `<div class="resm${on ? ' on' : ''}">${i + 1}</div>`, iconSize: on ? [34, 34] : [26, 26], iconAnchor: on ? [17, 17] : [13, 13]});
 
-  let reportLayer = null;
+  let reportLayer = null, testersLayer = null;
   // Map symbol filters (3A): the user can hide mapped signs or reports; layers still update while hidden.
   const shown = {signs: true, reports: true};
   const place = (layer, key) => { if (!layer) return; if (shown[key]) layer.addTo(map); else map.removeLayer(layer); };
@@ -242,6 +242,17 @@ export function createMapView(el,initialTheme='day') {
     },
     // Frame updates only move the existing navigation marker (no icon rebuild or pan).
     moveMe(ll) { if (navMode && me) me.setLatLng(ll); },
+    // Testers map: other testers as labelled dots (name, and how long ago when not live).
+    setTesters(list) {
+      if (!testersLayer) testersLayer = L.layerGroup().addTo(map);
+      testersLayer.clearLayers();
+      for (const r of list || []) {
+        const esc = x => String(x).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
+        const arrow = Number.isFinite(r.heading) ? `<i style="transform:rotate(${r.heading}deg)"></i>` : '';
+        L.marker([r.lat, r.lon], {keyboard: false, interactive: false, zIndexOffset: 400,
+          icon: L.divIcon({className: 'tester', html: `<div class="tester-dot${r.demo ? ' demo' : ''}">${arrow}</div><span>${esc(r.name)}${r.label ? ' · ' + esc(r.label) : ''}</span>`, iconSize: [16, 16], iconAnchor: [8, 8]})}).addTo(testersLayer);
+      }
+    },
     setLayerVisible(key, on) { if (!(key in shown)) return; shown[key] = !!on; place(key === 'signs' ? roadLayer : reportLayer, key); },
     layerVisible: key => shown[key],
     // Hazard/police reports (Phase 3D): tap a marker to open its Still there / Not there card.

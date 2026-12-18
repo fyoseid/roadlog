@@ -17,6 +17,7 @@ import {createSpokenGuidance} from './speech.js';
 import {createSession} from './trip.js';
 import {createSim} from './sim.js';
 import {createDrive3D, canUse3D} from './drive3d.js';
+import {initSocial} from './social/panel.js';
 import {createMapView, miniMap, loadMarkerSelector, driveMarkerPoint, createDriveCamera, followDriveCamera, createDriveGlide} from './mapview.js';
 import {voice} from './voice.js';
 import * as ui from './ui.js';
@@ -43,6 +44,7 @@ let appliedAppearance=ui.resolveTheme(appearance);
 document.documentElement.dataset.appearance=appliedAppearance;
 const mv = createMapView('map',appliedAppearance);
 let viewMode=ui.readView(safeStorage());
+const social = initSocial({mv, $, toast: (...a) => toast(...a), storage: safeStorage(), getMe: () => me || null, overpass: search.overpass});
 const d3 = createDrive3D($('map3d'), {theme: appliedAppearance, onFail: () => {
   document.body.classList.remove('view3d');
   if (drive) { drive.view3d=false; if (drive.cameraPoint) followDriveCamera(mv.map, drive.cameraPoint, drive.camera.zoom); toast('3D map is not available on this device. Showing 2D.'); }
@@ -191,7 +193,7 @@ function applyLayers() {
   const v = loadLayers();
   for (const k of ['signs', 'reports']) { mv.setLayerVisible(k, v[k] !== false); const b = $('layersDialog').querySelector(`[data-layer="${k}"]`); if (b) b.setAttribute('aria-pressed', String(v[k] !== false)); }
 }
-$('layersbtn').addEventListener('click', () => { applyLayers(); applyAppearance(); $('layersDialog').showModal(); });
+$('layersbtn').addEventListener('click', () => { applyLayers(); applyAppearance(); social.renderSettings(); $('layersDialog').showModal(); });
 $('layersDialog').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.reportClose !== undefined) { $('layersDialog').close(); return; }
@@ -283,6 +285,7 @@ function startGps() {
     const fix = {lat: c.latitude, lon: c.longitude, acc: c.accuracy, speed: c.speed, heading: c.heading, t: pos.timestamp || Date.now()};
     const valid=Number.isFinite(fix.lat)&&Number.isFinite(fix.lon)&&Math.abs(fix.lat)<=90&&Math.abs(fix.lon)<=180&&Number.isFinite(fix.t);
     if(valid && (!me || fix.t>me.t)) { me=fix; manual=null; syncReportSafety(); }
+    if(valid) social.fix(fix);
     if(!valid && !drive)return;
     if (drive && !drive.demo) return onDriveFix(fix);
     if (drive) return; // demo owns the car icon
@@ -1225,4 +1228,4 @@ fetch('./build.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(b=>{
 }).catch(()=>{});
 startGps();
 // test hook
-window.roadlog = {get drive() { return drive; }, get route() { return route; }, get routeSet() { return routeSet; }, onDriveFix: f => onDriveFix(f), get model() { return drive?.model; }, startDrive: demo => startDrive(demo), get S() { return S; }, map: mv.map, store, chooseDest};
+window.roadlog = {get drive() { return drive; }, get route() { return route; }, get routeSet() { return routeSet; }, onDriveFix: f => onDriveFix(f), social, get model() { return drive?.model; }, startDrive: demo => startDrive(demo), get S() { return S; }, map: mv.map, store, chooseDest};
