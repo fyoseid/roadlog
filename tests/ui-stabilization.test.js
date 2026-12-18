@@ -594,3 +594,78 @@ test('demo route feeds accepted navigator maneuvers into the web camera without 
  assert.ok(output.some(x=>x.type==='turn'&&x.distance<150&&x.zoom>=16.5),'closes in as turn approaches');
  for(let i=1;i<output.length;i++)assert.ok(Math.abs(output[i].zoom-output[i-1].zoom)<=.501,'no abrupt zoom');
 });
+
+test('saved-place identity keeps adjacent provider locations separate and an ambiguous pin does not overwrite either',()=>{
+  const previous=globalThis.localStorage, data=new Map();
+  globalThis.localStorage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
+  try {
+    const a={id:'osm:A',name:'Cafe',lat:39,lon:-94,sub:'10 Main St',hasStreet:true};
+    const b={id:'osm:B',name:'Bakery',lat:39.00005,lon:-94,sub:'12 Main St',hasStreet:true};
+    const pin={name:'Dropped pin',lat:39.000025,lon:-94};
+    assert.equal(places.samePlace(a,b),false);
+    assert.ok(places.saveNamed(a,'Coffee'));assert.ok(places.saveNamed(b,'Bread'));
+    assert.equal(places.findSaved(pin),undefined);
+    assert.ok(places.saveNamed(pin,'Meet here'));assert.equal(places.saved().length,3);
+    assert.ok(places.saveNamed({...a,sub:'Lenexa',hasStreet:false},'Coffee again'));
+    assert.equal(places.findSaved(a).sub,'10 Main St');
+    assert.equal(places.findSaved(b).name,'Bread');
+    assert.ok(places.removeSaved(pin));assert.equal(places.saved().length,2);
+    assert.equal(places.removeSaved(pin),false);
+    assert.ok(places.removeSaved(a));assert.equal(places.saved()[0].id,b.id);
+  } finally {globalThis.localStorage=previous;}
+});
+test('saving an anonymous pin near a single saved place retains the provider ID and known street',()=>{
+  const previous=globalThis.localStorage, data=new Map();
+  globalThis.localStorage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
+  try {
+    const a={id:'osm:A',name:'Cafe',lat:39,lon:-94,sub:'10 Main St',hasStreet:true};
+    const p={name:'Dropped pin',lat:39.00002,lon:-94,sub:'Lenexa',hasStreet:false};
+    assert.ok(places.saveNamed(a,'Favorite'));
+    const draft=places.withSavedAddress(p,places.findSaved(p));
+    assert.equal(placeAddress(draft),'10 Main St');assert.equal(draft.hasStreet,true);
+    assert.ok(places.saveNamed(p,'Coffee'));
+    assert.equal(places.saved().length,1);
+    assert.equal(places.saved()[0].id,a.id);assert.equal(places.saved()[0].sub,a.sub);
+    assert.equal(places.saved()[0].name,'Coffee');
+  } finally {globalThis.localStorage=previous;}
+});
+test('full saved-place storage refuses new entries without evicting old ones and still permits rename',()=>{
+  const previous=globalThis.localStorage, data=new Map();
+  globalThis.localStorage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
+  try {
+    for(let i=0;i<50;i++)assert.ok(places.saveNamed({id:'p'+i,name:'Place '+i,lat:39+i*.001,lon:-94},'Place '+i));
+    const before=data.get('roadlog.saved');
+    assert.equal(places.saveNamed({id:'new',name:'New',lat:40,lon:-94},'New'),false);
+    assert.equal(data.get('roadlog.saved'),before);
+    const first=places.saved().at(-1);assert.ok(places.saveNamed(first,'Renamed'));
+    assert.equal(places.saved().length,50);assert.equal(places.findSaved(first).name,'Renamed');
+  } finally {globalThis.localStorage=previous;}
+});
+test('malformed or unreadable saved data is not overwritten; invalid rows are skipped without deleting them',()=>{
+  const previous=globalThis.localStorage, data=new Map();
+  globalThis.localStorage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
+  const p={id:'a',name:'Cafe',lat:39,lon:-94};
+  try {
+    data.set('roadlog.saved','{malformed');
+    assert.deepEqual(places.saved(),[]);
+    assert.equal(places.saveNamed(p,'New'),false);
+    assert.equal(data.get('roadlog.saved'),'{malformed');
+    globalThis.localStorage.getItem=()=>{throw new Error('blocked')};
+    assert.equal(places.saveNamed(p,'New'),false);
+    globalThis.localStorage.getItem=k=>data.get(k)??null;
+    data.set('roadlog.saved',JSON.stringify([null,{name:'Invalid'},p]));
+    assert.deepEqual(places.saved(),[p]);
+    assert.ok(places.saveNamed(p,'Renamed'));
+    assert.deepEqual(JSON.parse(data.get('roadlog.saved')).slice(1),[null,{name:'Invalid'}]);
+    globalThis.localStorage.setItem=()=>{throw new Error('quota')};
+    assert.equal(places.removeSaved(p),false);
+    assert.equal(places.findSaved(p).name,'Renamed');
+  } finally {globalThis.localStorage=previous;}
+});
+test('locality-only saved places explicitly indicate an unresolved street in all search rows',()=>{
+  const p={name:'Cafe',sub:'Lenexa, KS',lat:39,lon:-94,hasStreet:false};
+  assert.equal(placeAddress(p),'Lenexa, KS · Street address unavailable');
+  assert.match(searchHome({cats:[],saved:[p],recent:[],tripsAt:()=>0}),/Street address unavailable/);
+  assert.match(searchLive({q:'Cafe',cats:[],saved:[p],items:[],visits:()=>0}),/Street address unavailable/);
+  assert.equal(placeAddress({...p,sub:'10 Main St',hasStreet:true}),'10 Main St');
+});

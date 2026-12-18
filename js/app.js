@@ -885,12 +885,12 @@ function openRouteSave() {
 }
 function openSave(p) {
   if(!p||drive)return; closeSave();saveDialogMode(false);
-  saving={...p};
   const old=places.findSaved(p);
+  saving=places.withSavedAddress(p,old);
   $('saveName').value=old?.name || (p.name==='Dropped pin'||p.name==='Current location'?'':p.name);
-  $('saveAddress').textContent=p.sub || 'Address unavailable · '+p.lat.toFixed(5)+', '+p.lon.toFixed(5);
+  $('saveAddress').textContent=ui.placeAddress(saving);
   show('saveRemove',!!old); show('saveDialog',true); $('saveName').focus();
-  if(!p.sub||p.hasStreet!==true){
+  if(saving.hasStreet!==true){
     const c=saveCtl=new AbortController();
     search.reverse(p,c.signal,true).then(addr=>{if(saveCtl===c&&!c.signal.aborted&&saving&&addr){saving.sub=addr;saving.hasStreet=true;$('saveAddress').textContent=addr;}}).catch(()=>{});
   }
@@ -912,8 +912,12 @@ $('saveForm').addEventListener('submit',e=>{e.preventDefault();
   }
   if(!saving)return;
   const p=saving;
-  if(!places.saveNamed(p,name)){toast('Could not save location. Check the name or storage.');return;}
-  if(dest&&((p.id&&p.id===dest.id)||hav([p.lat,p.lon],[dest.lat,dest.lon])<25)){dest.name=name;dest.sub=p.sub||dest.sub;dest.hasStreet=p.hasStreet||dest.hasStreet;q.value=name;renderPreview();}
+  if(!places.saveNamed(p,name)){toast('Could not save location. Check the name or storage (50 saved places maximum).');return;}
+  const stored=places.findSaved(p), current=dest&&places.findSaved(dest);
+  if(dest&&stored&&current&&stored.id===current.id&&places.samePlace(stored,current)){
+    const address=places.withSavedAddress({...dest,sub:stored.sub,hasStreet:stored.hasStreet},dest);
+    dest.name=name;dest.sub=address.sub;dest.hasStreet=address.hasStreet;q.value=name;renderPreview();
+  }
   else home();
   closeSave();toast('Location saved');
 });
@@ -922,7 +926,7 @@ $('saveRemove').addEventListener('click',()=>{
     if(!places.removeSavedRoute(savingRoute.id)){toast('Could not remove saved route');return;}
     activeRouteTemplate=null;closeSave();if(dest&&sheetOpen==='preview')renderPreview();toast('Saved route removed');return;
   }
-  if(saving&&places.removeSaved(saving)){closeSave();if(dest&&sheetOpen==='preview')renderPreview();else home();toast('Saved place removed');}});
+  if(saving){if(!places.removeSaved(saving)){toast('Could not remove saved place');return;}closeSave();if(dest&&sheetOpen==='preview')renderPreview();else home();toast('Saved place removed');}});
 function renderMute() {
   $('mute').innerHTML = voice.on ? '<svg viewBox="0 0 24 24" fill="none" stroke="#0b3d3a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>'
     : '<svg viewBox="0 0 24 24" fill="none" stroke="#b3261e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l5 6M22 9l-5 6"/></svg>';
