@@ -62,11 +62,28 @@ function drive({from = 0, to = 2000, step = 15, speed = 15, dt = 1000, t = T0, j
 const lastT = ev => ev.filter(e => e.fix).at(-1).fix.t;
 const park = (ev, d, n = 3) => { let t = lastT(ev); for (let i = 0; i < n; i++) ev.push({fix: at(d, t += 1000, {speed: 0})}); return ev; };
 
+// Places around routeA/routeB for search along the route: on the way, off to the side, behind the car,
+// past the turn, a duplicate name, and one too far from the road.
+const place = (name, d, east = 0, north = 0) => ({name, lat: pt(d)[1] + north * M, lon: pt(d)[0] + east * LON, id: name});
+const ALONG_CASE = {fromM: 300, places: [
+  place('Gas A', 800, 120), place('Gas A', 820, 100), place('Behind', 100, 50), place('Far', 900, 900),
+  place('Corner', 1200, 0, 150), place('Oak St Cafe', 1600, 0, -200), place('Near car', 300, -40)].map((p, i) => ({...p, alongM: [800, 820, 100, 900, 1200, 1600, 300][i]}))};
+const LEAVE_CASES = [
+  {arriveBy: T0, routeS: 1200},
+  {arriveBy: T0, routeS: 1210, forecast: true},
+  {arriveBy: T0, routeS: 300},
+  {arriveBy: T0 + 30000, routeS: 1200, personal: {n: 6, medianS: 1500, lowS: 1380, highS: 1740, confidence: 'medium', scope: 'same_time'}},
+  {arriveBy: T0, routeS: 1200, forecast: true, personal: {n: 12, medianS: 900, lowS: 850, highS: 950, confidence: 'high', scope: 'all'}},
+  {arriveBy: T0, routeS: 999.6, personal: {n: 3, medianS: 1100, lowS: 1000, highS: 1300, confidence: 'low', scope: 'all'}},
+  {departAt: T0, routeS: 1200, personal: {n: 6, medianS: 1500, lowS: 1380, highS: 1740, confidence: 'medium', scope: 'same_time'}},
+  {departAt: T0 + 1, routeS: 640.4, forecast: true},
+];
+
 function scenarios() {
   const list = [];
   const A = {code: 'Ok', routes: [routeA, routeA2]};
   const plan = {from: [39, -94], to: [39 + 1200 * M, -94 - 800 * LON]};
-  list.push({name: 'normal drive with turn, lanes, signs and arrival', response: A, plan, events: park(drive({jitter: 6}), 2000)});
+  list.push({name: 'normal drive with turn, lanes, signs and arrival', response: A, plan, events: park(drive({jitter: 6}), 2000), along: ALONG_CASE});
   list.push({name: 'second route chosen, slow fixes, car leaves it', response: A, plan, routeIndex: 1,
     events: park(drive({to: 1700, step: 40, dt: 3000, speed: 13}).map(e => ({fix: {...e.fix, lon: -94}})), 1700)});
   list.push({name: 'speeding on Main St', response: A, plan, events: drive({to: 1100, step: 25, speed: 25})});
@@ -103,7 +120,7 @@ function scenarios() {
     const ev = park(drive({jitter: 3}), 2000);
     const i = ev.findIndex(e => e.fix.t > T0 + 75000);
     ev.splice(i, 0, {reroute: {from: [39 + 1100 * M, -94], heading: 0}});
-    list.push({name: 'stop on the way, reroute keeps remaining stops', response: B, plan: {...plan, stops: [[39 + 1000 * M, -94]]}, events: ev, destName: ''});
+    list.push({name: 'stop on the way, reroute keeps remaining stops', response: B, plan: {...plan, stops: [[39 + 1000 * M, -94]]}, events: ev, destName: '', along: ALONG_CASE});
   }
   list.push({name: 'round trip', response: {code: 'Ok', routes: [routeB]}, plan: {...plan, roundTrip: true}, destName: 'your start', events: park(drive({step: 30}), 2000)});
   list.push({name: 'no route', response: {code: 'NoRoute', message: 'Impossible route'}, plan, events: []});
@@ -137,6 +154,10 @@ export async function record() {
     try {
       exp.plan = plain(await E.planRoutes(sc.plan.from, sc.plan.to, {stops: sc.plan.stops || [], roundTrip: !!sc.plan.roundTrip}));
     } catch (e) { exp.error = e.code || 'error'; out.push({...sc, expected: exp}); continue; }
+    if (sc.along) exp.along = plain({
+      corridor: E.corridorAhead(0, sc.along.fromM, {aheadM: 1500, sampleM: 200}),
+      places: E.placesAlongRoute(0, sc.along.places, sc.along.fromM, {bufferM: 300}),
+      stops: sc.along.places.map(p => E.stopsWithPlace(0, sc.along.fromM, {...p, alongM: p.alongM}))});
     exp.start = plain(E.startDrive(sc.routeIndex || 0, sc.destName ?? 'Work'));
     exp.outputs = [];
     for (const ev of sc.events) {
@@ -146,8 +167,11 @@ export async function record() {
     exp.end = strip({summary: plain(E.endDrive())}).summary;
     out.push({...sc, expected: exp});
   }
+  // leave-by planner cases, run through the same bundle
+  const E = engine({response: {code: 'Ok', routes: []}});
+  const leave = LEAVE_CASES.map(c => ({input: c, expected: plain(c.departAt != null ? E.planArrive(c) : E.planLeave(c))}));
   // NaN coordinates can't go in JSON: mark them so the Swift side can rebuild the garbage fix.
-  return JSON.stringify({generatedBy: 'scripts/ios-golden.mjs', scenarios: out}, (k, v) => typeof v === 'number' && Number.isNaN(v) ? 'NaN' : v) + "\n";
+  return JSON.stringify({generatedBy: 'scripts/ios-golden.mjs', scenarios: out, leave}, (k, v) => typeof v === 'number' && Number.isNaN(v) ? 'NaN' : v) + "\n";
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

@@ -16,10 +16,12 @@ import {createReports, reportsAhead, REPORT_TYPES, ageText} from '../../js/repor
 import {createCamera} from '../../js/nav/camera.js';
 import {createGlide} from '../../js/nav/glide.js';
 import {bearing} from '../../js/geo.js';
+import * as along from '../../js/nav/along.js';
+import * as leaveby from '../../js/nav/leaveby.js';
 
 export const version = 1;
 export {NAV, SERVICES, routing, createNavigator, createGuidance, createSpeedWatch, createGapEstimator, routeLimitAt,
-  createRerouteGate, rerouteDecision, remainingStops, createTracker, stats, createReports, reportsAhead, REPORT_TYPES, ageText};
+  createRerouteGate, rerouteDecision, remainingStops, createTracker, stats, createReports, reportsAhead, REPORT_TYPES, ageText, along, leaveby};
 
 // ---- A small, JSON-in/JSON-out session API so Swift never has to hold JS objects ----
 // One drive at a time. Swift calls these with plain values and gets plain JSON-safe values back.
@@ -83,3 +85,12 @@ export function carAt(t) { return drive ? drive.glide.at(t) : null; }
 export function endDrive() { const d = drive; drive = null; return d ? d.tracker.summary(Date.now()) : null; }
 export function addReport(type, lat, lon, heading = null) { return createReports().add({type, lat, lon, heading}); }
 export function activeReports() { return createReports().active(); }
+
+// ---- Search along the route and the leave-by planner (build-order steps 6 and 7) ----
+// On the planned route routeIndex, with the car fromM along it.
+const plannedRoute = i => lastSet?.routes?.[i] || null;
+export function corridorAhead(routeIndex, fromM, opts = {}) { const r = plannedRoute(routeIndex); return r ? along.corridor(r, fromM, opts) : []; }
+export function placesAlongRoute(routeIndex, places, fromM, opts = {}) { const r = plannedRoute(routeIndex); return r ? along.placesAlong(r, places, fromM, opts) : []; }
+export function stopsWithPlace(routeIndex, fromM, place) { const r = plannedRoute(routeIndex); return r ? along.stopsWithPlace(r, fromM, place) : null; }
+export function planLeave(o) { return leaveby.planLeave(o); }
+export function planArrive(o) { return leaveby.planArrive(o); }

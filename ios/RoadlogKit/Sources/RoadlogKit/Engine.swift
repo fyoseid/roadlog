@@ -160,4 +160,83 @@ public final class Engine {
         Reports(defaults: defaults).add(type: type.rawValue, lat: lat, lon: lon, heading: heading)
     }
     public func activeReports() -> [Report] { Reports(defaults: defaults).active() }
+
+    // MARK: Search along the route and leave-by planner (js/nav/along.js, js/nav/leaveby.js)
+
+    /// The route being driven, or else the planned route routeIndex.
+    private func routeFor(_ routeIndex: Int) -> Route? {
+        if let d = drive { return d.route }
+        guard let set = lastSet, set.routes.indices.contains(routeIndex) else { return nil }
+        return set.routes[routeIndex]
+    }
+    /// How far along the drive's route the car is now (0 before a drive).
+    public var alongNowM: Double { let a = drive?.last?.alongM ?? 0; return a.isFinite ? a : 0 }
+
+    public func corridorAhead(routeIndex: Int = 0, fromM: Double, aheadM: Double = Along.aheadM, sampleM: Double = Along.sampleM) -> [[Double]] {
+        guard let r = routeFor(routeIndex) else { return [] }
+        return Along.corridor(r, fromM: fromM, aheadM: aheadM, sampleM: sampleM)
+    }
+    public func placesAlongRoute(routeIndex: Int = 0, _ places: [Place], fromM: Double, bufferM: Double = Along.bufferM, aheadM: Double = Along.aheadM) -> [PlaceAlong] {
+        guard let r = routeFor(routeIndex) else { return [] }
+        return Along.placesAlong(r, places, fromM: fromM, bufferM: bufferM, aheadM: aheadM)
+    }
+    public func stopsWithPlace(routeIndex: Int = 0, fromM: Double, lat: Double, lon: Double, alongM: Double) -> StopsWithPlace? {
+        guard let r = routeFor(routeIndex) else { return nil }
+        return Along.stopsWithPlace(r, fromM: fromM, lat: lat, lon: lon, alongM: alongM)
+    }
+
+    /// Real added time for the first few places: one route without a new stop, then one per place with
+    /// it put in road order, one request at a time. Cheapest first; failed ones last with their error.
+    public func addedTimes(routeIndex: Int = 0, from origin: [Double], heading: Double? = nil, places: [PlaceAlong], fromM: Double) async throws -> (base: Route, results: [AlongResult]) {
+        guard let r = routeFor(routeIndex), let dest = r.geometry.last else { throw RoutingError("invalid", "No route") }
+        let now = Self.nowMs()
+        let remaining = Along.remainingStops(r, fromM: fromM).map { $0.stop }
+        guard let base = try await routes(RouteRequest(origin: origin, destination: dest, stops: remaining, alternatives: false, heading: heading, avoid: r.avoidRequested)).routes.first
+        else { throw RoutingError("no_route", "No route") }
+        var out: [AlongResult] = []
+        for p in places.prefix(Along.maxDetours) {
+            try Task.checkCancellation()
+            let plan = Along.stopsWithPlace(r, fromM: fromM, lat: p.place.lat, lon: p.place.lon, alongM: p.alongM)
+            do {
+                let w = try await routes(RouteRequest(origin: origin, destination: dest, stops: plan.stops, alternatives: false, heading: heading, avoid: r.avoidRequested))
+                guard let wr = w.routes.first else { throw RoutingError("no_route", "No route") }
+                out.append(AlongResult(place: p, plan: plan, cost: Along.detourCost(base: base, withStop: wr, now: now)))
+            } catch let e as RoutingError {
+                if e.code == "aborted" { throw e }
+                out.append(AlongResult(place: p, plan: plan, cost: nil, error: e.code))
+            }
+        }
+        out.sort { a, b in
+            if (a.error == nil) != (b.error == nil) { return a.error == nil }
+            let x = a.cost?.addedS ?? 0, y = b.cost?.addedS ?? 0
+            return x != y ? x < y : a.place.aheadM < b.place.aheadM
+        }
+        return (base, out)
+    }
+
+    public static func planLeave(arriveBy: Double, routeS: Double, forecast: Bool = false, personal: PersonalEstimate? = nil) throws -> LeavePlan {
+        try LeaveBy.planLeave(arriveBy: arriveBy, routeS: routeS, forecast: forecast, personal: personal)
+    }
+    public static func planArrive(departAt: Double, routeS: Double, forecast: Bool = false, personal: PersonalEstimate? = nil) throws -> LeavePlan {
+        try LeaveBy.planArrive(departAt: departAt, routeS: routeS, forecast: forecast, personal: personal)
+    }
+
+    /// Arrive by a time (ms): plans with a traffic forecast for the first-guess departure when traffic is
+    /// set up, else the plain route time. personal(departure ms, routeS) gives your own usual time or nil.
+    public func leaveBy(arriveBy: Double, from origin: [Double], to destination: [Double], stops: [[Double]] = [], avoid: [String] = [],
+                        personal: (Double, Double) -> PersonalEstimate? = { _, _ in nil }) async throws -> LeavePlan {
+        let now = Self.nowMs()
+        guard let first = try await routes(RouteRequest(origin: origin, destination: destination, stops: stops, alternatives: false, avoid: avoid)).routes.first
+        else { throw RoutingError("no_route", "No route") }
+        var routeS = first.durationS, forecast = false
+        let guess = arriveBy - first.durationS * 1000
+        if first.trafficAware && guess - now >= LeaveBy.minLeadS * 1000 {
+            if let set = try? await routes(RouteRequest(origin: origin, destination: destination, stops: stops, alternatives: false, avoid: avoid, departAt: guess)),
+               set.departAt == guess, let f = set.routes.first { routeS = f.durationS; forecast = true }
+        }
+        var plan = try LeaveBy.planLeave(arriveBy: arriveBy, routeS: routeS, forecast: forecast, personal: personal(guess, routeS))
+        plan.late = (plan.latestLeaveAt ?? 0) < LeaveBy.floorMin(now)
+        plan.tight = (plan.leaveAt ?? 0) < LeaveBy.floorMin(now)
+        return plan
+    }
 }

@@ -6,6 +6,7 @@
 import {SERVICES} from './config.js';
 import {hav} from './geo.js';
 import {parseHours, hoursStatus} from './hours.js';
+import {corridorQuery} from './nav/along.js';
 
 // ---- categories: words people type -> OpenStreetMap tags ----
 export const CATEGORIES = [
@@ -234,4 +235,31 @@ export async function reverse(p, signal, explicit = false) {
   const j=await nominatim(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&lat=${p.lat}&lon=${p.lon}`,signal);
   const a=j.address||{};
   return a.road ? [[a.house_number,a.road].filter(Boolean).join(' '),a.city||a.town||a.village||a.suburb,a.state,a.postcode].filter(Boolean).join(', ') : '';
+}
+
+// ---- along the route (Claude, build-order step 6) ----
+// Places of one category around the road ahead. pts: corridor points (js/nav/along.js corridor()),
+// R: metres either side. Overpass first (one query around the whole line); if its servers are down,
+// OpenStreetMap's own search inside the corridor's bounding box. Filter and order the result with
+// js/nav/along.js placesAlong(), which drops anything not close to the road ahead.
+export async function searchCorridor(cat, pts, R, signal) {
+  if (!pts?.length) return [];
+  const from = pts[0];
+  try {
+    const js = await overpass(corridorQuery(cat, pts, R), signal);
+    return js.elements.map(e => fromOsm(e, from)).filter(Boolean);
+  } catch (e) {
+    if (signal?.aborted || !cat.nominatim) throw e;
+    let s = 90, w = 180, n = -90, ea = -180;
+    for (const [la, lo] of pts) { s = Math.min(s, la); n = Math.max(n, la); w = Math.min(w, lo); ea = Math.max(ea, lo); }
+    const dLat = R / 111000, dLon = R / (111000 * Math.cos(from[0] * Math.PI / 180));
+    const box = [w - dLon, n + dLat, ea + dLon, s - dLat].map(v => v.toFixed(5)).join(',');
+    const js = await nominatim(`${SERVICES.geocoderFallback}?format=jsonv2&limit=50&bounded=1&addressdetails=1&extratags=1&viewbox=${box}&q=${encodeURIComponent(cat.nominatim)}`, signal);
+    return js.map(x => {
+      const a = x.address || {}, lat = +x.lat, lon = +x.lon;
+      return {id: `osm:${x.osm_type}${x.osm_id}`, name: x.name || human(x.type), lat, lon, category: human(x.type),
+        hasStreet: !!a.road, address: [[a.house_number, a.road].filter(Boolean).join(' '), a.city || a.town || a.village || a.suburb, a.state].filter(Boolean).join(', '),
+        hours: parseHours(x.extratags?.opening_hours), distM: hav(from, [lat, lon]), source: 'nominatim', poi: true};
+    }).filter(r => Number.isFinite(r.lat) && Number.isFinite(r.lon));
+  }
 }

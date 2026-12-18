@@ -82,6 +82,8 @@ public struct RouteSet: Sendable {
     public var requestedAt: Date
     public var trafficError: String?
     public var roundTrip = false
+    /// Set when the route is a traffic forecast for this departure (ms since 1970).
+    public var departAt: Double? = nil
 }
 
 public struct RoutingError: Error, Equatable, Sendable {

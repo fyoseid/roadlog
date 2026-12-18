@@ -27,7 +27,9 @@ var RoadlogEngine = (() => {
     activeReports: () => activeReports,
     addReport: () => addReport,
     ageText: () => ageText,
+    along: () => along_exports,
     carAt: () => carAt,
+    corridorAhead: () => corridorAhead,
     createGapEstimator: () => createGapEstimator,
     createGuidance: () => createGuidance,
     createNavigator: () => createNavigator,
@@ -36,6 +38,10 @@ var RoadlogEngine = (() => {
     createSpeedWatch: () => createSpeedWatch,
     createTracker: () => createTracker,
     endDrive: () => endDrive,
+    leaveby: () => leaveby_exports,
+    placesAlongRoute: () => placesAlongRoute,
+    planArrive: () => planArrive2,
+    planLeave: () => planLeave2,
     planRoutes: () => planRoutes2,
     remainingStops: () => remainingStops,
     reportsAhead: () => reportsAhead,
@@ -45,6 +51,7 @@ var RoadlogEngine = (() => {
     routing: () => routing_exports,
     startDrive: () => startDrive,
     stats: () => stats_exports,
+    stopsWithPlace: () => stopsWithPlace2,
     update: () => update,
     version: () => version
   });
@@ -453,7 +460,7 @@ var RoadlogEngine = (() => {
       lastI: 0
     };
   }
-  async function routeFrom(kind, { origin, destination, stops = [], alternatives = true, heading, signal, avoid = [] } = {}) {
+  async function routeFrom(kind, { origin, destination, stops = [], alternatives = true, heading, signal, avoid = [], departAt } = {}) {
     if (!Array.isArray(avoid) || !avoid.every((a) => AVOID_TYPES.includes(a)))
       throw new TypeError(`avoid must list only ${AVOID_TYPES.join(", ")}`);
     avoid = [...new Set(avoid)];
@@ -467,7 +474,9 @@ var RoadlogEngine = (() => {
     const altParam = alternatives ? Math.max(0, maxRoutes - 1) : false;
     const coords = [origin, ...stops, destination].map(([lat, lon]) => `${lon},${lat}`).join(";");
     const headingParam = Number.isFinite(heading) ? `&bearings=${encodeURIComponent(`${Math.round((heading % 360 + 360) % 360)},45` + ";".repeat(stops.length + 1))}` : "";
-    const url = kind === "mapbox" ? `${SERVICES.mapbox.directions}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${alternatives ? "true" : "false"}&annotations=congestion,duration,maxspeed${applied.length ? `&exclude=${applied.join(",")}` : ""}${headingParam}&access_token=${encodeURIComponent(SERVICES.mapbox.token)}` : `${SERVICES.router}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${altParam}${headingParam}`;
+    const forecastAt = kind === "mapbox" && Number.isFinite(departAt) ? departAt : null;
+    const departParam = forecastAt === null ? "" : `&depart_at=${new Date(forecastAt).toISOString().slice(0, 19)}Z`;
+    const url = kind === "mapbox" ? `${SERVICES.mapbox.directions}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${alternatives ? "true" : "false"}&annotations=congestion,duration,maxspeed${applied.length ? `&exclude=${applied.join(",")}` : ""}${headingParam}${departParam}&access_token=${encodeURIComponent(SERVICES.mapbox.token)}` : `${SERVICES.router}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${altParam}${headingParam}`;
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -514,7 +523,7 @@ var RoadlogEngine = (() => {
         r.avoid = applied.slice();
         r.avoidRequested = avoid.slice();
       }
-      return { routes: routes2, provider: kind, trafficAware: kind === "mapbox", avoid: applied.slice(), avoidRequested: avoid.slice(), origin: origin.slice(), destination: destination.slice(), stops: stops.map((p) => p.slice()), requestedAt: Date.now() };
+      return { routes: routes2, provider: kind, trafficAware: kind === "mapbox", avoid: applied.slice(), avoidRequested: avoid.slice(), origin: origin.slice(), destination: destination.slice(), stops: stops.map((p) => p.slice()), requestedAt: Date.now(), ...forecastAt === null ? {} : { departAt: forecastAt } };
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
@@ -1628,6 +1637,238 @@ var RoadlogEngine = (() => {
     };
   }
 
+  // js/nav/along.js
+  var along_exports = {};
+  __export(along_exports, {
+    ALONG: () => ALONG,
+    addedTimes: () => addedTimes,
+    corridor: () => corridor,
+    corridorQuery: () => corridorQuery,
+    detourCost: () => detourCost,
+    placeOnRoute: () => placeOnRoute,
+    placesAlong: () => placesAlong,
+    pointAlong: () => pointAlong,
+    remainingStopsAt: () => remainingStopsAt,
+    stopsWithPlace: () => stopsWithPlace
+  });
+  var ALONG = Object.freeze({
+    aheadM: 4e4,
+    // only look this far up the road
+    bufferM: 800,
+    // a place counts as "on the way" within this distance of the road
+    sampleM: 500,
+    // corridor points for the places query, one every this many metres
+    maxPoints: 80,
+    // never send more corridor points than this
+    maxResults: 20,
+    // places kept after filtering
+    maxDetours: 5
+    // places that get a real route request for the added time
+  });
+  var LAT_M = 111195;
+  var BEHIND_LOOK_M = 1e3;
+  var finite5 = Number.isFinite;
+  var geometryOf = (route3) => route3?.geometry || route3?.coords;
+  var cumOf = (route3) => route3?.cumM || route3?.cum;
+  function pointAlong(route3, d) {
+    const g = geometryOf(route3), c = cumOf(route3);
+    if (!g?.length) return null;
+    if (!(d > 0)) return g[0].slice();
+    if (d >= c[c.length - 1]) return g[g.length - 1].slice();
+    let lo = 0, hi = c.length - 1;
+    while (hi - lo > 1) {
+      const mid = lo + hi >> 1;
+      if (c[mid] <= d) lo = mid;
+      else hi = mid;
+    }
+    const f = c[hi] > c[lo] ? (d - c[lo]) / (c[hi] - c[lo]) : 0;
+    return [g[lo][0] + (g[hi][0] - g[lo][0]) * f, g[lo][1] + (g[hi][1] - g[lo][1]) * f];
+  }
+  function corridor(route3, fromM, { aheadM = ALONG.aheadM, sampleM = ALONG.sampleM, maxPoints = ALONG.maxPoints } = {}) {
+    const c = cumOf(route3);
+    if (!c?.length) return [];
+    const start = Math.max(0, Math.min(fromM || 0, c[c.length - 1]));
+    const end = Math.min(c[c.length - 1], start + aheadM);
+    const step = Math.max(sampleM, (end - start) / Math.max(1, maxPoints - 1));
+    const pts = [];
+    for (let d = start; d < end; d += step) pts.push(pointAlong(route3, d));
+    pts.push(pointAlong(route3, end));
+    return pts;
+  }
+  function corridorQuery(cat, pts, bufferM = ALONG.bufferM) {
+    const line = pts.map((p) => `${p[0].toFixed(5)},${p[1].toFixed(5)}`).join(",");
+    const tag = ([k, v]) => v.includes("|") ? `["${k}"~"^(${v})$"]` : `["${k}"="${v}"]`;
+    return `[out:json][timeout:20];(${cat.tags.map((t) => `nwr${tag(t)}(around:${Math.round(bufferM)},${line});`).join("")});out center tags 200;`;
+  }
+  function placeOnRoute(route3, p, fromM = 0, aheadM = Infinity) {
+    const g = geometryOf(route3), c = cumOf(route3);
+    if (!g || g.length < 2 || !finite5(p?.[0]) || !finite5(p?.[1])) return null;
+    const lonM = LAT_M * Math.cos(p[0] * Math.PI / 180);
+    let best = null, nearest = null;
+    for (let i = 0; i < g.length - 1; i++) {
+      if (c[i + 1] < fromM - BEHIND_LOOK_M) continue;
+      if (c[i] > fromM + aheadM) break;
+      const ax = (g[i][1] - p[1]) * lonM, ay = (g[i][0] - p[0]) * LAT_M;
+      const bx = (g[i + 1][1] - p[1]) * lonM, by = (g[i + 1][0] - p[0]) * LAT_M;
+      const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+      const len = c[i + 1] - c[i];
+      const at = (f) => {
+        const x = ax + f * dx, y = ay + f * dy;
+        return { alongM: c[i] + f * len, offRouteM: Math.sqrt(x * x + y * y) };
+      };
+      const free = at(len2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0);
+      if (!nearest || free.offRouteM < nearest.offRouteM) nearest = free;
+      if (c[i + 1] < fromM) continue;
+      const ahead = free.alongM >= fromM ? free : at(len > 0 ? (fromM - c[i]) / len : 1);
+      if (!best || ahead.offRouteM < best.offRouteM) best = ahead;
+    }
+    if (!best) return null;
+    return { ...best, behind: nearest.alongM < fromM - 25 && nearest.offRouteM < best.offRouteM - 1 };
+  }
+  function placesAlong(route3, places, fromM = 0, { bufferM = ALONG.bufferM, aheadM = ALONG.aheadM, maxResults = ALONG.maxResults } = {}) {
+    const out = [];
+    for (const pl of places || []) {
+      const on = placeOnRoute(route3, [pl.lat, pl.lon], fromM, aheadM);
+      if (!on || on.behind || on.offRouteM > bufferM) continue;
+      const aheadBy = on.alongM - fromM;
+      if (aheadBy > aheadM) continue;
+      const name = String(pl.name || "").toLowerCase();
+      if (out.some((o) => String(o.name || "").toLowerCase() === name && Math.abs(o.alongM - on.alongM) < 150)) continue;
+      out.push({ ...pl, alongM: on.alongM, aheadM: aheadBy, offRouteM: on.offRouteM });
+    }
+    out.sort((a, b) => a.aheadM - b.aheadM || a.offRouteM - b.offRouteM);
+    return out.slice(0, maxResults);
+  }
+  function remainingStopsAt(route3, fromM) {
+    const all = Array.isArray(route3?.stops) ? route3.stops : [];
+    const legs = (route3?.legs || []).filter((l) => !l.final);
+    return all.map((s, i) => ({ s, at: legs.find((l) => l.index === i)?.endAtM })).filter((x) => !finite5(x.at) || x.at > fromM).map((x) => ({ stop: x.s.slice(), atM: finite5(x.at) ? x.at : null }));
+  }
+  function stopsWithPlace(route3, fromM, place) {
+    const remaining = remainingStopsAt(route3, fromM);
+    let insertAt = remaining.findIndex((x) => x.atM !== null && x.atM > place.alongM);
+    if (insertAt < 0) insertAt = remaining.length;
+    const stops = remaining.map((x) => x.stop);
+    stops.splice(insertAt, 0, [place.lat, place.lon]);
+    return { stops, insertAt };
+  }
+  function detourCost(base, withStop, now) {
+    const addedS = Math.max(0, Math.round(withStop.durationS - base.durationS));
+    const addedM = Math.max(0, Math.round(withStop.distanceM - base.distanceM));
+    return {
+      addedS,
+      addedM,
+      driveS: Math.round(withStop.durationS),
+      etaMs: now + Math.round(withStop.durationS) * 1e3,
+      baseEtaMs: now + Math.round(base.durationS) * 1e3,
+      trafficAware: !!withStop.trafficAware
+    };
+  }
+  async function addedTimes({ route: route3, fromM, origin, destination, heading, avoid = [], now = Date.now(), signal }, places, routeFn, { maxDetours = ALONG.maxDetours } = {}) {
+    const remaining = remainingStopsAt(route3, fromM).map((x) => x.stop);
+    const base = (await routeFn({ origin, destination, stops: remaining, heading, avoid, signal, alternatives: false })).routes[0];
+    const results = [];
+    for (const pl of places.slice(0, maxDetours)) {
+      if (signal?.aborted) break;
+      const plan = stopsWithPlace(route3, fromM, pl);
+      try {
+        const r = (await routeFn({ origin, destination, stops: plan.stops, heading, avoid, signal, alternatives: false })).routes[0];
+        results.push({ ...pl, ...plan, ...detourCost(base, r, now) });
+      } catch (e) {
+        if (signal?.aborted || e.code === "aborted") throw e;
+        results.push({ ...pl, ...plan, error: e.code || "error" });
+      }
+    }
+    results.sort((a, b) => (a.error ? 1 : 0) - (b.error ? 1 : 0) || (a.addedS ?? 0) - (b.addedS ?? 0) || a.aheadM - b.aheadM);
+    return { base: { durationS: base.durationS, distanceM: base.distanceM, etaMs: now + Math.round(base.durationS) * 1e3 }, results };
+  }
+
+  // js/nav/leaveby.js
+  var leaveby_exports = {};
+  __export(leaveby_exports, {
+    LEAVE: () => LEAVE,
+    estimateDrive: () => estimateDrive,
+    leaveBy: () => leaveBy,
+    planArrive: () => planArrive,
+    planLeave: () => planLeave
+  });
+  var LEAVE = Object.freeze({
+    marginForecast: 0.1,
+    // extra on top of a traffic forecast for a slow day
+    marginPlain: 0.2,
+    // extra on top of a route time that knows nothing about traffic
+    minMarginS: 120,
+    // never less than 2 minutes of slack
+    weight: Object.freeze({ low: 0.34, medium: 0.5, high: 0.67 }),
+    // how much your own trips count
+    minLeadS: 60
+    // a forecast is only asked for a departure at least this far ahead
+  });
+  var MIN = 6e4;
+  var floorMin = (t) => Math.floor(t / MIN) * MIN;
+  var ceilMin = (t) => Math.ceil(t / MIN) * MIN;
+  function estimateDrive({ routeS, forecast = false, personal = null }) {
+    if (!(routeS > 0)) throw Object.assign(new Error("routeS must be a positive number of seconds"), { code: "bad_input" });
+    const margin = Math.max(LEAVE.minMarginS, routeS * (forecast ? LEAVE.marginForecast : LEAVE.marginPlain));
+    const routeKind = forecast ? "traffic_forecast" : "route";
+    const sources = [{ kind: routeKind, driveS: Math.round(routeS) }];
+    let driveS = routeS, lowS = routeS, highS = routeS + margin;
+    if (personal && personal.n > 0 && personal.medianS > 0) {
+      const w = LEAVE.weight[personal.confidence] ?? LEAVE.weight.low;
+      driveS = w * personal.medianS + (1 - w) * routeS;
+      lowS = w * personal.lowS + (1 - w) * routeS;
+      highS = w * personal.highS + (1 - w) * (routeS + margin);
+      sources.push({
+        kind: "your_trips",
+        driveS: personal.medianS,
+        lowS: personal.lowS,
+        highS: personal.highS,
+        n: personal.n,
+        confidence: personal.confidence,
+        scope: personal.scope
+      });
+    }
+    driveS = Math.round(driveS);
+    lowS = Math.round(Math.min(lowS, driveS));
+    highS = Math.round(Math.max(highS, driveS));
+    return { driveS, lowS, highS, basis: sources.length > 1 ? "both" : routeKind, sources, estimate: true };
+  }
+  function planLeave({ arriveBy, routeS, forecast = false, personal = null }) {
+    const e = estimateDrive({ routeS, forecast, personal });
+    const leaveAt = floorMin(arriveBy - e.highS * 1e3);
+    const latestLeaveAt = Math.max(leaveAt, floorMin(arriveBy - e.driveS * 1e3));
+    return { mode: "arrive_by", arriveBy, leaveAt, latestLeaveAt, ...e };
+  }
+  function planArrive({ departAt, routeS, forecast = false, personal = null }) {
+    const e = estimateDrive({ routeS, forecast, personal });
+    return {
+      mode: "depart_at",
+      departAt,
+      arriveAt: ceilMin(departAt + e.driveS * 1e3),
+      earliestArriveAt: ceilMin(departAt + e.lowS * 1e3),
+      latestArriveAt: ceilMin(departAt + e.highS * 1e3),
+      ...e
+    };
+  }
+  async function leaveBy({ arriveBy, origin, destination, stops = [], avoid = [], now = Date.now(), signal }, routeFn, predict = () => null) {
+    const first = (await routeFn({ origin, destination, stops, avoid, signal, alternatives: false })).routes[0];
+    let routeS = first.durationS, forecast = false;
+    const guess = arriveBy - first.durationS * 1e3;
+    if (first.trafficAware && guess - now >= LEAVE.minLeadS * 1e3) {
+      try {
+        const set = await routeFn({ origin, destination, stops, avoid, signal, alternatives: false, departAt: guess });
+        if (set.departAt === guess) {
+          routeS = set.routes[0].durationS;
+          forecast = true;
+        }
+      } catch (e) {
+        if (signal?.aborted || e.code === "aborted") throw e;
+      }
+    }
+    const plan = planLeave({ arriveBy, routeS, forecast, personal: predict(new Date(guess), routeS) });
+    return { ...plan, late: plan.latestLeaveAt < floorMin(now), tight: plan.leaveAt < floorMin(now) };
+  }
+
   // ios/engine/entry.js
   var version = 1;
   var drive = null;
@@ -1732,6 +1973,25 @@ var RoadlogEngine = (() => {
   }
   function activeReports() {
     return createReports().active();
+  }
+  var plannedRoute = (i) => lastSet?.routes?.[i] || null;
+  function corridorAhead(routeIndex, fromM, opts = {}) {
+    const r = plannedRoute(routeIndex);
+    return r ? corridor(r, fromM, opts) : [];
+  }
+  function placesAlongRoute(routeIndex, places, fromM, opts = {}) {
+    const r = plannedRoute(routeIndex);
+    return r ? placesAlong(r, places, fromM, opts) : [];
+  }
+  function stopsWithPlace2(routeIndex, fromM, place) {
+    const r = plannedRoute(routeIndex);
+    return r ? stopsWithPlace(r, fromM, place) : null;
+  }
+  function planLeave2(o) {
+    return planLeave(o);
+  }
+  function planArrive2(o) {
+    return planArrive(o);
   }
   return __toCommonJS(entry_exports);
 })();

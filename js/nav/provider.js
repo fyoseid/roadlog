@@ -115,7 +115,9 @@ function convertRoute(raw, index) {
 
 // stops: optional intermediate [lat, lon] points, visited in order (at most MAX_STOPS).
 // The public OSRM server returns no alternatives for multi-stop requests, so none are asked for.
-async function routeFrom(kind, {origin, destination, stops = [], alternatives = true, heading, signal, avoid = []} = {}) {
+// departAt (ms): ask Mapbox for a traffic forecast for that departure (ignored by OSRM, which has no
+// traffic). The set carries departAt only when the forecast was really asked for.
+async function routeFrom(kind, {origin, destination, stops = [], alternatives = true, heading, signal, avoid = [], departAt} = {}) {
   if (!Array.isArray(avoid) || !avoid.every(a => AVOID_TYPES.includes(a)))
     throw new TypeError(`avoid must list only ${AVOID_TYPES.join(', ')}`);
   avoid = [...new Set(avoid)];
@@ -131,9 +133,11 @@ async function routeFrom(kind, {origin, destination, stops = [], alternatives = 
   const coords = [origin, ...stops, destination].map(([lat, lon]) => `${lon},${lat}`).join(';');
   const headingParam = Number.isFinite(heading)
     ? `&bearings=${encodeURIComponent(`${Math.round(((heading % 360) + 360) % 360)},45` + ';'.repeat(stops.length + 1))}` : '';
+  const forecastAt = kind === 'mapbox' && Number.isFinite(departAt) ? departAt : null;
+  const departParam = forecastAt === null ? '' : `&depart_at=${new Date(forecastAt).toISOString().slice(0, 19)}Z`;
   const url = kind === 'mapbox'
     // Mapbox returns at most 1 alternative; annotations give per-segment congestion for the map and delay
-    ? `${SERVICES.mapbox.directions}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${alternatives ? 'true' : 'false'}&annotations=congestion,duration,maxspeed${applied.length ? `&exclude=${applied.join(',')}` : ''}${headingParam}&access_token=${encodeURIComponent(SERVICES.mapbox.token)}`
+    ? `${SERVICES.mapbox.directions}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${alternatives ? 'true' : 'false'}&annotations=congestion,duration,maxspeed${applied.length ? `&exclude=${applied.join(',')}` : ''}${headingParam}${departParam}&access_token=${encodeURIComponent(SERVICES.mapbox.token)}`
     : `${SERVICES.router}${coords}?overview=full&geometries=geojson&steps=true&alternatives=${altParam}${headingParam}`;
   const controller = new AbortController();
   let timedOut = false;
@@ -167,7 +171,7 @@ async function routeFrom(kind, {origin, destination, stops = [], alternatives = 
       throw fail('bad_response', data?.message || 'Routing service returned no valid routes');
     const routes = data.routes.slice(0, alternatives ? maxRoutes : 1).map((r, i) => kind === 'mapbox' ? withTraffic(convertRoute(r, i), r) : convertRoute(r, i)).sort((a,b) => a.durationS - b.durationS || a.distanceM - b.distanceM);
     for (const r of routes) { r.stops = stops.map(p => p.slice()); r.avoid = applied.slice(); r.avoidRequested = avoid.slice(); }
-    return {routes, provider: kind, trafficAware: kind === 'mapbox', avoid: applied.slice(), avoidRequested: avoid.slice(), origin: origin.slice(), destination: destination.slice(), stops: stops.map(p => p.slice()), requestedAt: Date.now()};
+    return {routes, provider: kind, trafficAware: kind === 'mapbox', avoid: applied.slice(), avoidRequested: avoid.slice(), origin: origin.slice(), destination: destination.slice(), stops: stops.map(p => p.slice()), requestedAt: Date.now(), ...(forecastAt === null ? {} : {departAt: forecastAt})};
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
