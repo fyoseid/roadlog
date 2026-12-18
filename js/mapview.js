@@ -5,6 +5,7 @@ import {signVisual} from './road-sign-ui.js';
 import {pointAt, hav, bearing} from './geo.js';
 import {createCamera} from './nav/camera.js';
 import {trafficSnapshot} from './ui.js';
+import {createGlide, GLIDE} from './nav/glide.js';
 
 const ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · <a href="https://project-osrm.org">OSRM</a> · <a href="https://photon.komoot.io">Photon</a>';
 const VECTOR_ATTR = '<a href="https://openfreemap.org">OpenFreeMap</a> · <a href="https://www.openmaptiles.org/">OpenMapTiles</a> · ' + ATTR;
@@ -65,6 +66,59 @@ export function followDriveCamera(map, point, zoom, animatePan = true) {
   if (!point || !Number.isFinite(zoom)) return;
   if (Math.abs(map.getZoom() - zoom) > 0.001) map.setView(point, zoom, {animate:true});
   else map.panTo(point, {animate:animatePan, duration:.5});
+}
+
+// One presentation-only animation per drive. Time is anchored to the accepted
+// fix's navigator-adjusted age, on a monotonic render clock (also works in demos).
+// The engine bounds extrapolation; never pass its draw position back to navigation.
+export function createDriveGlide({draw, now = () => performance.now(),
+  request = cb => requestAnimationFrame(cb), cancel = id => cancelAnimationFrame(id),
+  active = () => true}) {
+  const glide = createGlide();
+  let route = null, frame = null, generation = 0;
+  function cancelPending() {
+    generation++;
+    if (frame !== null) cancel(frame);
+    frame = null;
+  }
+  function setRoute(next) { cancelPending(); route = next; glide.setRoute(route); }
+  function stop() { setRoute(route); }
+  function update(state, fix, speedMps, fallback, demoRate = 1) {
+    cancelPending();
+    // Retain the established close-match display filter and road/raw fallback.
+    const age = state?.fixAgeMs;
+    const horizon = GLIDE.maxAheadS * 1000;
+    if (!active() || !route || !state?.fixAccepted || state.gps !== 'ok' ||
+        state.routeState !== 'on_route' || !Number.isFinite(state.alongM) ||
+        !Array.isArray(fallback) || fallback !== state.snapped ||
+        !Number.isFinite(fix?.t) || !Number.isFinite(fix.lat) || !Number.isFinite(fix.lon) ||
+        !Number.isFinite(age) || age < 0 || age >= horizon) {
+      stop();
+      return fallback;
+    }
+    const received = now();
+    const rate = Number.isFinite(demoRate) && demoRate >= 1 ? demoRate : 1;
+    const t = received - age;
+    glide.fix({lat: fix.lat, lon: fix.lon, speedMps, t, alongM: state.alongM});
+    const pointAtTime = elapsed => {
+      const p = glide.at(received + Math.max(0, elapsed) * rate);
+      return p && Number.isFinite(p.lat) && Number.isFinite(p.lon) ? [p.lat, p.lon] : fallback;
+    };
+    const token = generation;
+    const remaining = (horizon - age) / rate;
+    const tick = () => {
+      // A cancelled callback must not affect a replacement route, fix, or drive.
+      if (token !== generation) return;
+      frame = null;
+      if (!active()) { stop(); return; }
+      const elapsed = now() - received;
+      draw(pointAtTime(Math.min(elapsed, remaining)));
+      if (elapsed < remaining) frame = request(tick);
+    };
+    if (Number.isFinite(speedMps) && speedMps > 0 && state.alongM < route.cumM.at(-1)) frame = request(tick);
+    return pointAtTime(0);
+  }
+  return {setRoute, stop, update};
 }
 
 // One-way failover: never repeatedly initialize a failing WebGL context.
@@ -181,6 +235,8 @@ export function createMapView(el) {
       else { me.setLatLng(ll); if (navMode) me.setIcon(icon); }
       if (!navMode && accuracy) { if (!acc) acc = L.circle(ll, {radius: accuracy, color: '#1f7cf2', weight: 1, fillOpacity: .07, interactive: false}).addTo(map); else acc.setLatLng(ll).setRadius(accuracy); }
     },
+    // Frame updates only move the existing navigation marker (no icon rebuild or pan).
+    moveMe(ll) { if (navMode && me) me.setLatLng(ll); },
     setLayerVisible(key, on) { if (!(key in shown)) return; shown[key] = !!on; place(key === 'signs' ? roadLayer : reportLayer, key); },
     layerVisible: key => shown[key],
     // Hazard/police reports (Phase 3D): tap a marker to open its Still there / Not there card.

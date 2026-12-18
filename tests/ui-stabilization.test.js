@@ -593,4 +593,84 @@ test('demo route feeds accepted navigator maneuvers into the web camera without 
  assert.ok(output.some(x=>x.distance>1000&&x.zoom<15),'highway zooms out');
  assert.ok(output.some(x=>x.type==='turn'&&x.distance<150&&x.zoom>=16.5),'closes in as turn approaches');
  for(let i=1;i<output.length;i++)assert.ok(Math.abs(output[i].zoom-output[i-1].zoom)<=.501,'no abrupt zoom');
+import {createDriveGlide} from '../js/mapview.js';
+import {createNavigator} from '../js/nav/progress.js';
+function glideHarness() {
+  let time=10000, next=0, active=true;
+  const frames=new Map(), draws=[];
+  const anim=createDriveGlide({draw:p=>draws.push(p),now:()=>time,
+    request:cb=>{frames.set(++next,cb);return next;},cancel:id=>frames.delete(id),active:()=>active});
+  const advance=ms=>{time+=ms;const pending=[...frames.values()];frames.clear();for(const cb of pending)cb();};
+  return {anim,frames,draws,advance,hide:()=>{active=false;}};
+}
+const glideRoute={geometry:[[39,-94],[39.01,-94]],cumM:[0,1000]};
+const glideFix={lat:39.001,lon:-94,t:12345,acc:5,speed:20};
+const glideState={fixAccepted:true,gps:'ok',routeState:'on_route',alongM:100,fixAgeMs:0,snapped:[39.001,-94]};
+const near=(actual,expected)=>assert.ok(Math.abs(actual-expected)<1e-8, String(actual)+' != '+expected);
+test('web glide draws between fixes, stops after one source second, and never mutates a GPS fix or NavState',()=>{
+  const h=glideHarness();h.anim.setRoute(glideRoute);
+  const state=structuredClone(glideState),fix=structuredClone(glideFix);
+  near(h.anim.update(state,fix,20,state.snapped)[0],39.001);
+  assert.equal(h.frames.size,1);
+  h.advance(500);near(h.draws.at(-1)[0],39.0011);
+  h.advance(700);near(h.draws.at(-1)[0],39.0012);
+  assert.equal(h.frames.size,0);
+  h.advance(5000);assert.equal(h.draws.length,2);
+  assert.deepEqual(state,glideState);assert.deepEqual(fix,glideFix);
+});
+test('web glide keeps the old display fallback for uncertain, off-route, weak, rejected and poor-match fixes',()=>{
+  const h=glideHarness();h.anim.setRoute(glideRoute);
+  for(const changes of [{routeState:'off_route'},{routeState:'uncertain'},{gps:'weak'},{gps:'lost'},{fixAccepted:false},{alongM:null},{fixAgeMs:1000}]){
+    h.anim.update(glideState,glideFix,20,glideState.snapped);
+    const stale=[...h.frames.values()][0],state={...glideState,...changes},fallback=state.snapped;
+    assert.equal(h.anim.update(state,glideFix,20,fallback),fallback);
+    stale();assert.equal(h.frames.size,0);assert.equal(h.draws.length,0);
+  }
+  const raw=[glideFix.lat,glideFix.lon]; // different reference: selector declined to snap
+  assert.equal(h.anim.update(glideState,glideFix,20,raw),raw);
+  assert.equal(h.frames.size,0);
+});
+test('web glide cancels queued frames on reroute, end, and hidden drive; a new route starts independently',()=>{
+  const h=glideHarness();h.anim.setRoute(glideRoute);
+  h.anim.update(glideState,glideFix,20,glideState.snapped);
+  const old=[...h.frames.values()][0];
+  h.anim.setRoute({geometry:[[40,-95],[40.01,-95]],cumM:[0,1000]});
+  const state={...glideState,snapped:[40.001,-95]};
+  near(h.anim.update(state,glideFix,20,state.snapped)[0],40.001);
+  old();assert.equal(h.frames.size,1);
+  h.advance(300);near(h.draws.at(-1)[0],40.00106);
+  const pending=[...h.frames.values()][0];h.anim.stop();pending();
+  assert.equal(h.frames.size,0);assert.equal(h.draws.length,1);
+  h.anim.update(state,glideFix,20,state.snapped);h.hide();h.advance(200);
+  assert.equal(h.frames.size,0);assert.equal(h.draws.length,1);
+});
+test('web glide bounds a demo at 4x and accounts for navigator-adjusted fix age, including clock skew',()=>{
+  const h=glideHarness();h.anim.setRoute(glideRoute);
+  const young={...glideState,fixAgeMs:200};
+  near(h.anim.update(young,{...glideFix,t:999999999},20,young.snapped,4)[0],39.00104);
+  h.advance(100);near(h.draws.at(-1)[0],39.00112);
+  h.advance(150);near(h.draws.at(-1)[0],39.0012);
+  assert.equal(h.frames.size,0);
+});
+test('web glide requires no animation loop when stopped or at route end',()=>{
+  const h=glideHarness();h.anim.setRoute(glideRoute);
+  near(h.anim.update(glideState,glideFix,0,glideState.snapped)[0],39.001);
+  assert.equal(h.frames.size,0);
+  const end={...glideState,alongM:1000,snapped:[39.01,-94]};
+  near(h.anim.update(end,glideFix,30,end.snapped)[0],39.01);
+  assert.equal(h.frames.size,0);
+});
+test('web glide consumes normalized navigator route and the established marker selector',async()=>{
+  const nav=createNavigator({geometry:glideRoute.geometry,steps:[],distanceM:1112,durationS:100});
+  const fix={...glideFix,t:100000};
+  const state=nav.update(fix,fix.t);
+  const {markerPosition}=await import('../js/nav/display.js');
+  const fallback=driveMarkerPoint(state,fix,null,markerPosition);
+  assert.equal(fallback,state.snapped);
+  const h=glideHarness();h.anim.setRoute(nav.route);
+  const p=h.anim.update(state,fix,20,fallback);
+  near(p[0],fallback[0]);
+  assert.equal(h.frames.size,1);h.advance(500);
+  assert.ok(h.draws.at(-1)[0]>p[0]);
+  assert.equal(nav.update(null,fix.t+500).alongM,state.alongM);
 });
