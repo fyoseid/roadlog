@@ -52,6 +52,7 @@ final class AppModel: ObservableObject {
     let location = LocationService()
     let speech = SpeechService()
     let trips = TripStore()
+    let liveActivity = LiveActivityService()
     private var engine: Engine? = Engine()
     private var rerouting = false
     private var lastRerouteAt = Date.distantPast
@@ -65,7 +66,10 @@ final class AppModel: ObservableObject {
         refreshReports()
         parked = parkedStore.load()
         refreshRecordings()
+        liveActivity.endStale()
     }
+
+    private var liveDestinationName: String { roundTrip ? "your start" : (destination?.name ?? "your destination") }
 
     var route: PlannedRoute? { routes.indices.contains(selected) ? routes[selected] : nil }
     var history: DestinationHistory? {
@@ -204,6 +208,7 @@ final class AppModel: ObservableObject {
         }
         UIApplication.shared.isIdleTimerDisabled = true
         camera = .userLocation(followsHeading: true, fallback: .automatic)
+        if let r = activeRoute { liveActivity.start(route: r, destination: liveDestinationName, demo: demo) }
         if demo { startDemo() } else { location.beginDrive() }
         if let first = activeRoute?.steps.first?.text { speech.say(first) }
     }
@@ -211,6 +216,7 @@ final class AppModel: ObservableObject {
     func end(arrived: Bool) {
         demoTimer?.invalidate(); demoTimer = nil
         location.endDrive(); speech.stop()
+        liveActivity.end(final: arrived ? drive.map { LiveNav.content(from: $0, destination: liveDestinationName) } : nil)
         UIApplication.shared.isIdleTimerDisabled = false
         saveRecording()
         let summary = engine?.endDrive()
@@ -281,6 +287,7 @@ final class AppModel: ObservableObject {
         guard let u = engine.update(fix) else { return }
         if !fromDemo { recording?.add(fix: fix, said: u.say) }
         drive = u
+        liveActivity.update(u)
         if let cam = u.camera {
             // Driving camera from the engine: closer near turns, wider at speed, heading-up with 3D tilt.
             let center = u.state.snapped.map { CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]) } ?? CLLocationCoordinate2D(latitude: fix.lat, longitude: fix.lon)
