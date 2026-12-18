@@ -278,8 +278,8 @@ function startGps() {
 /* ---------- search: nearby-first, as you type ---------- */
 let manual = null;          // a start point picked on the map when location is off
 let S = {q: '', items: [], mode: 'live', idx: 0, ctl: null, center: null};
-let liveT, poiT;
-function cancelSearch(){clearTimeout(liveT);clearTimeout(poiT);S.ctl?.abort();}
+const searchLifecycle=search.createSearchLifecycle();
+function cancelSearch(){searchLifecycle.cancel();}
 const q = $('q');
 const addrCache = new Map();
 
@@ -311,26 +311,29 @@ document.addEventListener('keydown', e => {
 q.addEventListener('focus', () => {
   const v = q.value.trim();
   if (v.length < 2) home(v);
-  else if (S.q !== v || S.mode !== 'live' || (S.loading && (!S.ctl || S.ctl.signal.aborted))) runSearch(v, 'live');
+  else if (S.q !== v || S.mode !== 'live' || (S.loading && !searchLifecycle.isCurrent(S.ctl))) runSearch(v, 'live');
   else liveRender();
 });
 q.addEventListener('input', () => {
   const v = q.value.trim(); show('clear', v.length > 0);
-  clearTimeout(liveT); clearTimeout(poiT); S.ctl?.abort();
-  if (v.length < 2) { S.items = []; S.q = ''; return home(v); }
-  S = {...S, q: v, items: [], loading: true, error: '', mode: 'live', idx: 0};
+  if (v.length < 2) return home(v);
+  searchLifecycle.defer(() => runSearch(v, 'live'),350);
+  S = {q: v, items: [], loading: true, error: '', mode: 'live', idx: 0, ctl:null};
   liveRender();
-  liveT = setTimeout(() => runSearch(v, 'live'), 350);   // debounced: no request per keystroke
 });
 q.addEventListener('keydown', e => {
-  if (e.key === 'Enter') { const v = q.value.trim(); if (v) { clearTimeout(liveT); clearTimeout(poiT); openList(v); } }
+  if (e.key === 'Enter' && !e.isComposing) { const v=q.value.trim(); if(v){e.preventDefault();openList(v);} }
 });
 $('clear').addEventListener('click', () => {
   q.value = ''; show('clear', false); cancelSearch(); S = {q: '', items: [], mode: 'live', idx: 0};
   mv.clearResults(); if (!drive) clearRoute(); q.focus(); home();
 });
 
+// The old list and map markers refer to the previous search's items.
+// Don't expose them underneath a new live search after replacing S.
+function closeListForLiveSearch(){if(sheetOpen==='list'){mv.clearResults();sheet(null);}}
 function home(filter = '') {
+  cancelSearch();closeListForLiveSearch();S={q:filter,items:[],mode:'live',idx:0,ctl:null,loading:false};
   const past = (lifetime(oneWayTrips('real'))?.groups || []).map(g => { const t = g.trips.reduce((a, b) => b.arrivedAt > a.arrivedAt ? b : a); return {...g.dest, at: t.arrivedAt, trips: g.trips.length}; });
   const rec = [...places.recent(), ...past].sort((a, b) => b.at - a.at).filter((p, i, a) => a.findIndex(x => hav([x.lat, x.lon], [p.lat, p.lon]) < 150) === i);
   const match = p => !filter || p.name.toLowerCase().includes(filter.toLowerCase());
@@ -338,6 +341,7 @@ function home(filter = '') {
   show('results', true);
 }
 function liveRender() {
+  closeListForLiveSearch();
   const cats = search.suggestCategories(S.q);
   const saved=places.saved().filter(p=>search.norm(p.name).includes(search.norm(S.q))).slice(0,8);
   $('results').innerHTML = ui.searchLive({q: S.q, cats, saved, savedRoutes:supportsStops?places.savedRoutes().filter(r=>search.norm(r.name).includes(search.norm(S.q))):[], items: S.items.slice(0, 8), loading: S.loading, error: S.error, more: S.items.length > 0, source: sourceText(S.center?.source || searchCenter().source), visits: visitsFor});
@@ -346,52 +350,51 @@ function liveRender() {
 const visitsFor = r => destinationStats(oneWayTrips('real'), r.lat, r.lon)?.visits || 0;
 
 async function runSearch(v, mode, idx = 0, centerOverride) {
-  S.ctl?.abort();
-  const ctl = new AbortController();
+  const ctl = searchLifecycle.begin();
   const center = centerOverride || searchCenter();
   const intent = search.intentOf(v);
   S = {q: v, intent, items: [], mode, idx, ctl, center, loading: true, error: ''};
   const radii = search.radiiFor(intent.kind);
-  const draw = () => { if (ctl.signal.aborted || S.ctl !== ctl) return; S.items = S.items.map(r => search.withStatus(r)); mode === 'list' ? listRender() : liveRender(); };
+  const draw = () => { if (!searchLifecycle.isCurrent(ctl)) return; S.items = S.items.map(r => search.withStatus(r)); mode === 'list' ? listRender() : liveRender(); };
   draw();
   try {
     if (intent.kind === 'category') {
       let items = [];
       // start close, widen until there are enough places
-      for (; idx < radii.length; idx++) { items = await search.searchCategory(intent.cat, center.ll, radii[idx], ctl.signal, mode==='list'); if(ctl.signal.aborted||S.ctl!==ctl)return; if (items.length >= 6) break; }
+      for (; idx < radii.length; idx++) { items = await search.searchCategory(intent.cat, center.ll, radii[idx], ctl.signal, mode==='list'); if(!searchLifecycle.isCurrent(ctl))return; if (items.length >= 6) break; }
       S.idx = Math.min(idx, radii.length - 1); S.items = items.slice(0, 60);
     } else {
       const [near, wide] = await Promise.allSettled([
         search.searchPhoton(v, center.ll, {bboxKm: 40, signal: ctl.signal}),
         search.searchPhoton(v, center.ll, {signal: ctl.signal}),
       ]);
-      if (ctl.signal.aborted || S.ctl!==ctl) return;
+      if (!searchLifecycle.isCurrent(ctl)) return;
       let photon = [...(near.value || []), ...(wide.value || [])];
       if(intent.kind==='address' && mode==='list' && (!photon.length || !photon.some(r=>r.hasStreet))) {
         try { photon=[...photon,...await search.searchAddressFallback(v,center.ll,ctl.signal)]; } catch {}
       }
-      if(ctl.signal.aborted||S.ctl!==ctl)return;
+      if(!searchLifecycle.isCurrent(ctl))return;
       S.items = search.rank(photon, intent.text, intent.kind);
       if (!photon.length && near.status === 'rejected' && wide.status === 'rejected') S.error = 'search';
       if (intent.kind === 'text') {
         // business names: look for real branches around the center, widening if needed
         S.loading = true; draw();
-        if (mode === 'live') await new Promise(r => { poiT = setTimeout(r, 500); ctl.signal.addEventListener('abort', r); });
-        if (ctl.signal.aborted) return;
+        if (mode === 'live' && !await searchLifecycle.wait(ctl,500)) return;
+        if (!searchLifecycle.isCurrent(ctl)) return;
         let pois = [];
         try {
-          for (; idx < radii.length; idx++) { pois = await search.searchNamesNearby(intent.text, center.ll, radii[idx], ctl.signal); if(ctl.signal.aborted||S.ctl!==ctl)return; if (pois.length >= 3) break; }
+          for (; idx < radii.length; idx++) { pois = await search.searchNamesNearby(intent.text, center.ll, radii[idx], ctl.signal); if(!searchLifecycle.isCurrent(ctl))return; if (pois.length >= 3) break; }
           S.idx = Math.min(idx, radii.length - 1);
           if (pois.length) S.error = '';
-        } catch (e) { if (ctl.signal.aborted) return; S.poiError = true; }
+        } catch (e) { if (!searchLifecycle.isCurrent(ctl)) return; S.poiError = true; }
         S.items = search.rank([...pois, ...photon], intent.text, intent.kind);
       }
     }
   } catch (e) {
-    if (ctl.signal.aborted) return;
+    if (!searchLifecycle.isCurrent(ctl)) return;
     S.error = 'search';
   }
-  if (ctl.signal.aborted || S.ctl !== ctl) return;
+  if (!searchLifecycle.isCurrent(ctl)) return;
   S.loading = false;
   draw();
   if (mode === 'list') showMarkers(true);
@@ -400,16 +403,17 @@ async function runSearch(v, mode, idx = 0, centerOverride) {
 // some businesses have no address in OpenStreetMap: look one up for the first few
 async function fillAddresses(ctl) {
   for (const r of S.items.slice(0, 8)) {
-    if (r.hasStreet || ctl.signal.aborted || S.ctl!==ctl) continue;
+    if (!searchLifecycle.isCurrent(ctl)) return;
+    if (r.hasStreet) continue;
     if (addrCache.has(r.id)) { r.address = addrCache.get(r.id); r.hasStreet=true; continue; }
-    try { const address = await search.reverse(r, ctl.signal); if(address&&!ctl.signal.aborted){r.address=address;r.hasStreet=true;addrCache.set(r.id,address);} } catch {}
+    try { const address = await search.reverse(r, ctl.signal); if(address&&searchLifecycle.isCurrent(ctl)){r.address=address;r.hasStreet=true;addrCache.set(r.id,address);} } catch {}
   }
-  if (!ctl.signal.aborted && S.ctl === ctl) (S.mode === 'list' ? listRender() : liveRender());
+  if (searchLifecycle.isCurrent(ctl)) (S.mode === 'list' ? listRender() : liveRender());
 }
 
 function openList(v) {
-  show('results', false); q.blur();
-  if (S.q === v && S.items.length && !S.loading && (S.intent?.kind!=='address' || S.items.some(r=>r.hasStreet))) { cancelSearch(); S.mode = 'list'; listRender(); showMarkers(true); }
+  cancelSearch();show('results', false); q.blur();
+  if (S.q === v && S.items.length && !S.loading && (S.intent?.kind!=='address' || S.items.some(r=>r.hasStreet))) { S.mode = 'list'; listRender(); showMarkers(true); }
   else runSearch(v, 'list');
   sheet('list');
 }
@@ -701,7 +705,7 @@ async function startDrive(demo) {
   ui.ensureTrafficMonitor(drive, () => drive===owner);
   mv.setDest(destination); mv.setStops([]); mv.drawRoute(route,!demo); // only the chosen route while driving
   mv.setTrafficPresentation(route,!demo&&ui.trafficFresh(ui.trafficDataAge(route,null,drive.trafficAt)));
-  sheet(null); show('results', false);
+  sheet(null); dismissSearch();
   document.body.classList.add('driving');
   show('top', false); show('fabs', false); show('banner', true); show('navbar', true); showRouteInfo('', route); show('mute', true); renderMute();
   follow = true; show('recenter', false);
@@ -1059,7 +1063,7 @@ function openTrips(kind) {
   $('trips').innerHTML = ui.trips(kind, lt, {real: store.byKind('real').length, demo: store.byKind('demo').length});
   sheet('trips');
 }
-$('tripsbtn').addEventListener('click', () => { cancelSearch(); show('results', false); if (!$('trips').classList.contains('hide')) return sheet(null); openTrips(histKind); });
+$('tripsbtn').addEventListener('click', () => { dismissSearch(); if (!$('trips').classList.contains('hide')) return sheet(null); openTrips(histKind); });
 $('trips').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.act === 'close') sheet(null);

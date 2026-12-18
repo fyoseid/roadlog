@@ -8,6 +8,47 @@ import {hav} from './geo.js';
 import {parseHours, hoursStatus} from './hours.js';
 import {corridorQuery} from './nav/along.js';
 
+// The search surface has one owner at a time (typed debounce, live results,
+// or full list). A menu close or direct selection invalidates both queued
+// callbacks and in-flight requests, even if a provider ignores abort.
+export function createSearchLifecycle({schedule=(fn,ms)=>setTimeout(fn,ms),
+  unschedule=id=>clearTimeout(id)}={}) {
+  let generation=0, pending=null, current=null;
+  const isCurrent=ctl=>!!ctl&&current===ctl&&!ctl.signal.aborted;
+  function cancel() {
+    generation++;
+    if(pending!==null)unschedule(pending);
+    pending=null;
+    const old=current;current=null;old?.abort();
+  }
+  function begin() {cancel();current=new AbortController();return current;}
+  function defer(fn,ms) {
+    cancel();
+    const token=generation;
+    pending=schedule(()=>{
+      if(token!==generation||pending===null)return;
+      pending=null;fn();
+    },ms);
+  }
+  // Business-name lookup has a second debounce. Abort must clear this
+  // timer and resolve its waiter so old work doesn't linger.
+  function wait(ctl,ms) {
+    if(!isCurrent(ctl))return Promise.resolve(false);
+    return new Promise(resolve=>{
+      let timer,done=false;
+      const finish=()=>{
+        if(done)return;done=true;
+        ctl.signal.removeEventListener('abort',finish);
+        unschedule(timer);
+        resolve(isCurrent(ctl));
+      };
+      timer=schedule(finish,ms);
+      ctl.signal.addEventListener('abort',finish,{once:true});
+    });
+  }
+  return {cancel,begin,defer,wait,isCurrent};
+}
+
 // ---- categories: words people type -> OpenStreetMap tags ----
 export const CATEGORIES = [
   {id: 'fuel', nominatim: 'gas station', label: 'Gas stations', chip: 'Gas', words: ['gas', 'gas station', 'gas stations', 'fuel', 'petrol', 'gasoline'], tags: [['amenity', 'fuel']]},
