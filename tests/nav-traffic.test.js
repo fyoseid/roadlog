@@ -146,3 +146,13 @@ test('departAt asks Mapbox for a forecast (depart_at, UTC); OSRM ignores it and 
     assert.doesNotMatch(calls[0], /depart_at/); assert.equal(set.departAt, undefined);
   });
 });
+
+import {trafficErrorText, drivingTrafficView} from '../js/ui.js';
+test('missing traffic says why', () => {
+  assert.equal(trafficErrorText('unauthorized'), 'Mapbox rejected the key for this page');
+  assert.equal(trafficErrorText('timeout'), 'Mapbox took too long');
+  assert.equal(trafficErrorText('weird'), 'Mapbox error');
+  const v = drivingTrafficView({route: {trafficAware: false, trafficError: 'rate_limited'}});
+  assert.match(v.label, /Traffic unavailable \(Mapbox request limit reached\)/);
+  assert.equal(drivingTrafficView({route: {trafficAware: false}}).label, 'Traffic unavailable · ETA without live traffic');
+});
