@@ -409,3 +409,64 @@ body.driving #reportfab{left:auto;right:12px;bottom:calc(var(--nav-h) + 128px)}
 #driveStopDialog ol{padding-left:20px}
 #driveStopDialog li{padding:8px 0;border-bottom:1px solid var(--line)}
 #driveStopDialog::backdrop{background:#14263d88}
+
+/* ---------- Premium look (Claude, Dec 18): graphite + sapphire, frosted surfaces; light and dark ---------- */
+:root{--teal:#0f1419;--teal2:#2f6fed;--route:#2f6fed;--accent:#a8834a;--ink:#0f1419;--mute:#6b7280;--line:#e8e8ed;--soft:#f4f4f6;--bg:#fff;
+  --glass:rgba(255,255,255,.84);--glass-line:rgba(15,20,25,.08);--shadow:0 10px 30px rgba(15,20,25,.12),0 1px 3px rgba(15,20,25,.08);
+  --banner:linear-gradient(160deg,#1d222b 0%,#0e1116 100%);--banner-then:rgba(255,255,255,.08);--primary:#2f6fed;--primary-ink:#fff}
+:root[data-appearance=night]{--teal:#2a2f38;--teal2:#6ea0ff;--route:#4c8dff;--accent:#d6b98a;--ink:#f2f3f5;--mute:#9aa1ad;--line:#2a2e36;--soft:#1d2026;--bg:#14161a;
+  --glass:rgba(20,22,26,.86);--glass-line:rgba(255,255,255,.08);--shadow:0 12px 34px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.4);
+  --banner:linear-gradient(160deg,#20242c 0%,#08090b 100%);--banner-then:rgba(255,255,255,.07);--primary:#4c8dff;--primary-ink:#fff}
+body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased}
+:root[data-appearance=night] body,:root[data-appearance=night] #map{background:#0e1013}
+:root[data-appearance=night] #map.raster .leaflet-tile-pane,:root[data-appearance=night] #minimap .leaflet-tile-pane{filter:invert(.9) hue-rotate(180deg) saturate(.25) brightness(.62) contrast(1.05)}
+#searchbox,#results,.fab,.sheet,#navbar,.map-compass,#road-sign-legend,#saveDialog .box{background:var(--glass)!important;border:1px solid var(--glass-line)!important;box-shadow:var(--shadow)!important;
+  -webkit-backdrop-filter:saturate(180%) blur(22px);backdrop-filter:saturate(180%) blur(22px);color:var(--ink)}
+#searchbox{border-radius:18px}
+#q{color:var(--ink);background:transparent}
+#q::placeholder{color:var(--mute)}
+.fab{border-radius:15px}
+.fab svg[stroke="#14263d"]{stroke:var(--ink)}
+.sheet{border-radius:26px 26px 0 0}
+.sheet .grab:after{background:var(--mute);opacity:.45}
+.sheet h2{font-weight:700;letter-spacing:-.03em}
+.sheet h3,.settings-sub{color:var(--mute);font-size:12px;font-weight:650;text-transform:uppercase;letter-spacing:.06em;margin:16px 0 6px}
+.res .ic{background:var(--soft)}
+.primary{background:var(--primary);color:var(--primary-ink);box-shadow:0 6px 18px color-mix(in srgb,var(--primary) 30%,transparent);font-weight:650;letter-spacing:-.01em}
+.ghost{background:var(--soft);border-color:var(--line);color:var(--ink)}
+.alt{background:var(--soft);border-color:transparent;color:var(--ink)}
+.alt.on{border-color:var(--primary);background:color-mix(in srgb,var(--primary) 10%,var(--bg))}
+:root[data-appearance=night] .alt.on{background:color-mix(in srgb,var(--primary) 20%,var(--bg));color:var(--ink)}
+#banner{background:var(--banner);border:1px solid rgba(255,255,255,.06);box-shadow:0 14px 34px rgba(0,0,0,.35);color:#fff}
+#banner .then{background:var(--banner-then)}
+#banner.stale{background:#4b5260}
+#speed{background:var(--soft);color:var(--ink)}
+:root[data-appearance=night] #speed{background:var(--soft);color:var(--ink)}
+#eta .t,#routeinfo{color:var(--primary)}
+:root[data-appearance=night] #eta .t,:root[data-appearance=night] #routeinfo{color:var(--primary)}
+#endbtn{background:color-mix(in srgb,#e5484d 12%,var(--bg));color:#d93036}
+:root[data-appearance=night] #endbtn{background:#3a1d20;color:#ff9b9f}
+.pinm{background:var(--ink);box-shadow:0 0 0 3px var(--bg),0 4px 10px rgba(0,0,0,.3)}
+.resm.on{background:var(--primary)}
+.chip:not(.plain){background:color-mix(in srgb,var(--accent) 16%,var(--bg));color:color-mix(in srgb,var(--accent) 80%,var(--ink))}
+:root[data-appearance=night] .chip:not(.plain){background:color-mix(in srgb,var(--accent) 20%,var(--bg));color:var(--accent)}
+#results .savehere,.theme-violet{background:color-mix(in srgb,var(--accent) 10%,var(--bg))!important}
+:root[data-appearance=night] #results .savehere,:root[data-appearance=night] .theme-violet{background:color-mix(in srgb,var(--accent) 14%,var(--bg))!important}
+dialog{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:22px;box-shadow:var(--shadow)}
+dialog::backdrop{background:rgba(8,10,14,.45);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+.theme-choices{display:flex;gap:0;background:var(--soft);border-radius:12px;padding:3px}
+.theme-choices button{flex:1;border:0;background:transparent;color:var(--ink);border-radius:9px;min-height:38px;font:inherit;font-weight:600}
+.theme-choices button[aria-pressed=true]{background:var(--bg);box-shadow:0 1px 4px rgba(0,0,0,.15)}
+:root[data-appearance=night] .theme-choices button[aria-pressed=true]{background:#2c3038}
+.theme-options{border:0;padding:0;margin:12px 0 4px}
+.theme-options legend{color:var(--mute);font-size:12px;font-weight:650;text-transform:uppercase;letter-spacing:.06em;padding:0;margin-bottom:6px}
+/* 3D driving map sits over the 2D map, under every control */
+#map3d{position:fixed;inset:0;z-index:1;background:var(--soft)}
+#map3d.hide{display:none}
+#map3d .maplibregl-ctrl-attrib{font-size:10px}
+.car3d{width:44px;height:44px;filter:drop-shadow(0 3px 6px rgba(0,0,0,.35))}
+body.view3d .map-compass{display:none}
+.theme-choices button[aria-pressed=true]{color:var(--ink);border-color:transparent}
+.layer-toggles button[aria-pressed=true]{background:var(--primary);border-color:var(--primary)}
+.layer-toggles button{border-radius:12px}
+#mute{color:var(--ink)}
