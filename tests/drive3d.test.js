@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {glZoom, lookAhead, lngLat, lineFeature, frame, introFrame} from '../js/drive3d.js';
+import {glZoom, lookAhead, lngLat, lineFeature, frame, introFrame, CLOSE} from '../js/drive3d.js';
 import {normalizeView, readView, saveView, VIEW_KEY} from '../js/ui.js';
 import {createDriveCamera} from '../js/mapview.js';
 
@@ -14,8 +14,14 @@ test('3D view converts Leaflet zoom and [lat, lon] for MapLibre', () => {
 test('3D frame is heading-up, tilted, and keeps the car low on screen', () => {
   const f = frame([39, -94], {zoom: 16, bearing: 90, pitch: 50}, 800);
   assert.deepEqual(f.center, [-94, 39]);
-  assert.equal(f.zoom, 15); assert.equal(f.bearing, 90); assert.equal(f.pitch, 50);
-  assert.equal(f.padding.top, 304); assert.equal(lookAhead(-5).top, 0);
+  assert.equal(f.zoom, 15 + CLOSE.zoomBoost); assert.equal(f.bearing, 90); assert.equal(f.pitch, CLOSE.maxPitch);   // 50 + 18 capped at 68
+  assert.equal(frame([39, -94], {zoom: 14, bearing: 0, pitch: 30}, 800).pitch, 52);                               // never flatter than 52
+  assert.equal(f.padding.top, 352); assert.equal(lookAhead(-5).top, 0);
+  const pad = lookAhead(800, 300);                       // driving panel covers the bottom 300 px
+  assert.deepEqual([pad.top, pad.bottom], [220, 300]);
+  const carY = (pad.top + 800 - pad.bottom) / 2;          // where MapLibre puts the centre
+  assert.ok(carY < 500 && carY > 300, `car at ${carY}`);
+  assert.equal(lookAhead(800, 2000).bottom, 480);         // never more than 60% of the screen
   const i = introFrame([39, -94], {zoom: 16, bearing: 0, pitch: 45}, 800);
   assert.ok(i.duration >= 1000 && i.essential);
 });

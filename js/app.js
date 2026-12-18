@@ -45,7 +45,7 @@ document.documentElement.dataset.appearance=appliedAppearance;
 const mv = createMapView('map',appliedAppearance);
 let viewMode=ui.readView(safeStorage());
 const social = initSocial({mv, $, toast: (...a) => toast(...a), storage: safeStorage(), getMe: () => me || null, overpass: search.overpass});
-const d3 = createDrive3D($('map3d'), {theme: appliedAppearance, onFail: () => {
+const d3 = createDrive3D($('map3d'), {theme: appliedAppearance, insetBottom: () => { const n = $('navbar').getBoundingClientRect(), sb = $('simbar').getBoundingClientRect(); return window.innerHeight - Math.min(n.height ? n.top : window.innerHeight, sb.height ? sb.top : window.innerHeight); }, onUserMove: () => { if (drive) { follow = false; show('recenter', true); } }, onFail: () => {
   document.body.classList.remove('view3d');
   if (drive) { drive.view3d=false; if (drive.cameraPoint) followDriveCamera(mv.map, drive.cameraPoint, drive.camera.zoom); toast('3D map is not available on this device. Showing 2D.'); }
 }});
