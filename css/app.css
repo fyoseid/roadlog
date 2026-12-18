@@ -360,3 +360,43 @@ body.driving #reportfab{left:auto;right:12px;bottom:calc(var(--nav-h) + 128px)}
 .traffic-stale{color:var(--mute);border-left:3px solid #8a97a7;padding-left:8px}#trafficOffer strong{min-width:0;overflow-wrap:break-word}@media(max-width:360px){#trafficOffer{flex-wrap:wrap}#trafficOffer div{margin-left:auto}}
 #layersDialog{box-sizing:border-box;width:min(92vw,24rem);border:0;border-radius:16px;padding:16px;color:var(--ink);background:var(--bg)}#layersDialog::backdrop{background:#11182799}#layersDialog h2{margin:0 0 10px;font-size:20px}
 .layer-toggles button[aria-pressed=true]{background:#2466db;color:#fff;border-color:#2466db}#layersDialog>button{width:100%;min-height:44px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--ink)}
+
+/* Appearance lives with map settings; it is not available as a driving distraction. */
+.theme-options{border:1px solid var(--line);border-radius:12px;padding:10px;margin:12px 0}
+.theme-options legend{font-size:14px;font-weight:650;padding:0 4px}
+.theme-choices{display:flex;gap:6px}
+.theme-choices button{flex:1;min-height:44px;background:var(--soft);color:var(--ink);border:1px solid var(--line);border-radius:10px;font-weight:650}
+.theme-choices button[aria-pressed=true]{background:#2466db;color:#fff;border-color:#2466db}
+.theme-options p{margin:8px 0 0}
+
+/* RoadLog night: dark slate surfaces; signs and traffic semantics remain unchanged. */
+:root[data-appearance=night]{color-scheme:dark;--teal:#233750;--teal2:#a7c6ff;--ink:#ecf2fb;--mute:#afbed0;--line:#35475d;--bg:#162333;--soft:#223246;--good:#83d6a8;--bad:#ffadb0;--accent:#ba9cf9}
+:root[data-appearance=night] body,:root[data-appearance=night] #map{background:#172331}
+:root[data-appearance=night] #map.raster .leaflet-tile-pane,:root[data-appearance=night] #minimap .leaflet-tile-pane{filter:invert(.88) hue-rotate(180deg) saturate(.45) brightness(.72)}
+:root[data-appearance=night] .leaflet-control-attribution{background:#162333e8!important;color:var(--ink)}
+:root[data-appearance=night] .leaflet-control-attribution a{color:var(--teal2)}
+:root[data-appearance=night] :is(#searchbox,#results,.fab,.sheet,#navbar,.map-compass,#road-sign-legend){border-color:var(--line);background:var(--bg)}
+:root[data-appearance=night] :is(.map-compass,#road-sign-legend){color:var(--ink)}
+:root[data-appearance=night] .fab svg[stroke="#14263d"]{stroke:#c8d9ee}
+:root[data-appearance=night] #recenter svg{fill:#c8d9ee}
+:root[data-appearance=night] #q::placeholder{color:var(--mute)}
+:root[data-appearance=night] #results .savehere,:root[data-appearance=night] .theme-violet{background:#332b50!important}
+:root[data-appearance=night] .res .ic,:root[data-appearance=night] .compare div.me{background:#2b3b50}
+:root[data-appearance=night] .ghost,:root[data-appearance=night] #saveDialog .box{background:var(--bg);border-color:var(--line)}
+:root[data-appearance=night] #saveName{background:var(--soft);border-color:var(--line);color:var(--ink)}
+:root[data-appearance=night] .alt.on,:root[data-appearance=night] .report-grid button[aria-pressed=true]{background:#243f65;border-color:#87b2ff;color:#dce9ff}
+:root[data-appearance=night] #speed{background:#243f65;color:#dce9ff}
+:root[data-appearance=night] #eta .t,:root[data-appearance=night] #routeinfo{color:var(--teal2)}
+/* Keep mapped speed-limit and road-sign pictograms legible, including OVER state. */
+:root[data-appearance=night] #limit:not(.over){background:#e5eaf2;color:#152335;border-color:#aebed1}
+:root[data-appearance=night] #endbtn{background:#512b38;color:#ffb8bd}
+:root[data-appearance=night] #gpsnote{background:#49381e;color:#ffdca0}
+:root[data-appearance=night] #modal p{color:var(--ink)}
+:root[data-appearance=night] .chip:not(.plain){background:#4a302c;color:#ffd6ca}
+:root[data-appearance=night] .build-version{text-shadow:none}
+:root[data-appearance=night] .resm:not(.on):not(.stop-marker){background:#233750;color:#dce9ff;border-color:#a7c6ff}
+:root[data-appearance=night] .danger{color:var(--bad);border-color:#784750}
+/* Parked planning tools: keep date and category inputs usable on narrow screens. */
+.route-planner label{display:block;margin:8px 0;color:var(--ink);font-size:13px}
+.route-planner select,.route-planner input{display:block;box-sizing:border-box;width:100%;min-width:0;min-height:44px;margin-top:4px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--soft);color:var(--ink);font:inherit;font-size:16px}
+.route-planner>.ghost{width:100%}.route-planner li .planner-add{font-size:13px;padding:8px;white-space:nowrap}

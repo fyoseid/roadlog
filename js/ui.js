@@ -482,3 +482,19 @@ export function reportCanCommit({mode, acknowledgedMode, acknowledged, selected}
   return (mode === 'passenger' || mode === 'parked-or-passenger') &&
     mode === acknowledgedMode && acknowledged === true && typeof selected === 'string' && selected.length > 0;
 }
+
+// Appearance is a presentation preference, not a navigation or location setting.
+export const THEME_KEY = 'roadlog.appearance.v1';
+export function normalizeTheme(value) { return ['auto','day','night'].includes(value) ? value : 'auto'; }
+export function resolveTheme(value, hour = new Date().getHours()) {
+  const mode=normalizeTheme(value);
+  return mode==='auto' ? (Number.isFinite(hour)&&(hour<7||hour>=19)?'night':'day') : mode;
+}
+export function readTheme(storage) {
+  try { return normalizeTheme(storage.getItem(THEME_KEY)); } catch { return 'auto'; }
+}
+export function saveTheme(value, storage) {
+  const mode=normalizeTheme(value);
+  try { storage.setItem(THEME_KEY,mode); } catch {}
+  return mode;
+}

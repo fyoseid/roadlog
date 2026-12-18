@@ -62,9 +62,13 @@
   <button type="button" data-report-close>Cancel</button>
 </dialog>
 <dialog id="layersDialog" aria-labelledby="layersTitle">
-  <h2 id="layersTitle">Show on map</h2>
+  <h2 id="layersTitle">Map settings</h2>
   <div class="report-actions layer-toggles"><button type="button" data-layer="signs" aria-pressed="true">Mapped signs</button><button type="button" data-layer="reports" aria-pressed="true">Reports</button></div>
   <p class="report-meta">Hidden symbols still give their warnings while you drive.</p>
+  <fieldset class="theme-options"><legend>Appearance</legend>
+    <div class="theme-choices"><button type="button" data-theme-choice="auto" aria-pressed="true">Auto</button><button type="button" data-theme-choice="day" aria-pressed="false">Day</button><button type="button" data-theme-choice="night" aria-pressed="false">Night</button></div>
+    <p class="report-meta">Auto uses night colors from 7 PM to 7 AM (device local time).</p>
+  </fieldset>
   <button type="button" data-report-close>Done</button>
 </dialog>
 <dialog id="reportCard" aria-labelledby="reportCardTitle">
