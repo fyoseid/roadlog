@@ -1,5 +1,6 @@
 import Foundation
 import CoreLocation
+import RoadlogKit
 
 /// Trip memory, the app's twist: last time and top speed per destination. Stored on this phone as JSON.
 struct Trip: Codable, Identifiable {
@@ -43,5 +44,12 @@ final class TripStore {
         guard let last = list.first else { return nil }
         return DestinationHistory(count: list.count, lastS: last.elapsedS, bestS: list.map(\.elapsedS).min() ?? last.elapsedS,
                                   topSpeedMs: list.map(\.maxSpeedMs).max() ?? 0)
+    }
+
+    /// Your one-way trips to this place, for "Plan a time".
+    func pastTrips(lat: Double, lon: Double) -> [PastTrip] {
+        let here = CLLocation(latitude: lat, longitude: lon)
+        return trips.filter { !$0.roundTrip && here.distance(from: CLLocation(latitude: $0.lat, longitude: $0.lon)) < 150 && $0.elapsedS > 0 }
+            .map { PastTrip(departedAt: $0.departedAt, durationS: $0.elapsedS) }
     }
 }

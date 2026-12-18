@@ -25,6 +25,19 @@ final class AppModel: ObservableObject {
     @Published var isDemo = false
     @Published var muted = false { didSet { speech.muted = muted; if muted { speech.stop() } } }
     @Published var camera: MapCameraPosition = .userLocation(fallback: .automatic)
+    // Stops on the way, in driving order (added from "Find a stop").
+    @Published var stops: [StopPlace] = []
+    // Find a stop along the route (build-order step 6)
+    @Published var alongCategory: StopCategory = .gas
+    @Published var alongOptions: [AlongOption] = []
+    @Published var alongBusy = false
+    @Published var alongNote: String?
+    // Plan a time (build-order step 7)
+    @Published var timeMode: TimeMode = .arriveBy
+    @Published var timeDate = Date().addingTimeInterval(3600)
+    @Published var timePlan: LeavePlan?
+    @Published var timeBusy = false
+    @Published var timeNote: String?
 
     let location = LocationService()
     let speech = SpeechService()
@@ -63,17 +76,18 @@ final class AppModel: ObservableObject {
     // MARK: Route preview
 
     func choose(_ item: MKMapItem) async {
-        destination = item; results = []; mode = .preview
+        destination = item; results = []; mode = .preview; stops = []; resetTools()
         await plan()
     }
 
     func plan() async {
         guard let engine, let dest = destination?.placemark.coordinate else { return }
         guard let here = location.last?.coordinate else { message = "Waiting for your location…"; return }
-        planning = true; routes = []; selected = 0; message = nil
+        planning = true; routes = []; selected = 0; message = nil; resetTools()
         defer { planning = false }
         do {
-            let plan = try await engine.planRoutes(from: [here.latitude, here.longitude], to: [dest.latitude, dest.longitude], roundTrip: roundTrip)
+            let plan = try await engine.planRoutes(from: [here.latitude, here.longitude], to: [dest.latitude, dest.longitude],
+                                                   stops: stops.map { [$0.lat, $0.lon] }, roundTrip: roundTrip)
             routes = plan.routes
             if let r = route { fit(r) }
         } catch let e as RoutingError where e.code == "no_route" {
@@ -83,7 +97,82 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func cancelPreview() { mode = .browse; destination = nil; routes = []; message = nil; camera = .userLocation(fallback: .automatic) }
+    func cancelPreview() { mode = .browse; destination = nil; routes = []; stops = []; resetTools(); message = nil; camera = .userLocation(fallback: .automatic) }
+
+    // MARK: Find a stop along the route (engine: RoadlogKit Along; places: Apple's search, free)
+
+    func resetTools() { alongOptions = []; alongNote = nil; timePlan = nil; timeNote = nil }
+
+    func removeStop(_ s: StopPlace) { stops.removeAll { $0.id == s.id }; Task { await plan() } }
+
+    /// Searches Apple's map data around the road ahead (one search every ~6 km, up to 40 km), keeps the
+    /// places close to the route, then asks the route service what each of the nearest five really adds.
+    func findAlong() async {
+        guard let engine, let r = route else { return }
+        guard let here = location.last?.coordinate else { alongNote = "Waiting for your location…"; return }
+        if stops.count >= Config.maxStops - (roundTrip ? 1 : 0) { alongNote = "Remove a stop to add another."; return }
+        alongBusy = true; alongOptions = []; alongNote = nil
+        defer { alongBusy = false }
+        let cat = alongCategory
+        let pts = engine.corridorAhead(routeIndex: selected, fromM: 0, aheadM: Along.aheadM, sampleM: Along.sampleM)
+        var centers = stride(from: 0, to: pts.count, by: 12).map { pts[$0] }
+        if let last = pts.last, centers.last != last { centers.append(last) }
+        var places: [Place] = [], seen = Set<String>()
+        for c in centers.prefix(8) {
+            let req = MKLocalPointsOfInterestRequest(center: CLLocationCoordinate2D(latitude: c[0], longitude: c[1]), radius: 3500)
+            req.pointOfInterestFilter = MKPointOfInterestFilter(including: cat.poi)
+            guard let items = try? await MKLocalSearch(request: req).start().mapItems else { continue }
+            for item in items {
+                let co = item.placemark.coordinate, name = item.name ?? cat.label
+                let id = "\(name)|\(String(format: "%.5f,%.5f", co.latitude, co.longitude))"
+                if seen.insert(id).inserted { places.append(Place(id: id, name: name, lat: co.latitude, lon: co.longitude, category: cat.label, address: item.placemark.title)) }
+            }
+        }
+        var near = engine.placesAlongRoute(routeIndex: selected, places, fromM: 0)
+        // A round trip takes extra stops only on the way out, before the turnaround.
+        if roundTrip, let turn = r.stops.indices.last {
+            near = near.filter { (engine.stopsWithPlace(routeIndex: selected, fromM: 0, lat: $0.place.lat, lon: $0.place.lon, alongM: $0.alongM)?.insertAt ?? turn + 1) <= turn }
+        }
+        guard !near.isEmpty else { alongNote = "No \(cat.label.lowercased()) found near the road ahead."; return }
+        do {
+            let (_, results) = try await engine.addedTimes(routeIndex: selected, from: [here.latitude, here.longitude], places: Array(near.prefix(Along.maxDetours)), fromM: 0)
+            alongOptions = results.map { AlongOption(result: $0) }
+        } catch {
+            alongNote = "The route service isn't reachable right now."
+        }
+    }
+
+    /// Adds the stop where the engine put it in road order, then plans the route again with it.
+    func addStop(_ o: AlongOption) async {
+        guard o.error == nil else { return }
+        let at = min(max(0, o.insertAt), stops.count)
+        stops.insert(StopPlace(name: o.name, lat: o.lat, lon: o.lon), at: at)
+        await plan()
+    }
+
+    // MARK: Plan a time (engine: RoadlogKit LeaveBy)
+
+    func planTime() async {
+        guard let engine, let dest = destination?.placemark.coordinate else { return }
+        guard let here = location.last?.coordinate else { timeNote = "Waiting for your location…"; return }
+        let when = timeDate.timeIntervalSince1970 * 1000
+        guard when > Date().timeIntervalSince1970 * 1000 else { timeNote = "Pick a time in the future."; return }
+        timeBusy = true; timePlan = nil; timeNote = nil
+        defer { timeBusy = false }
+        // Your own trips count only for a plain one-way drive to this place.
+        let past = roundTrip || !stops.isEmpty ? [] : trips.pastTrips(lat: dest.latitude, lon: dest.longitude)
+        let personal: @Sendable (Double, Double) -> PersonalEstimate? = { ms, _ in LeaveBy.predict(past, when: Date(timeIntervalSince1970: ms / 1000)) }
+        let target = roundTrip ? [here.latitude, here.longitude] : [dest.latitude, dest.longitude]
+        var via = stops.map { [$0.lat, $0.lon] }
+        if roundTrip { via.append([dest.latitude, dest.longitude]) }
+        do {
+            timePlan = timeMode == .arriveBy
+                ? try await engine.leaveBy(arriveBy: when, from: [here.latitude, here.longitude], to: target, stops: via, personal: personal)
+                : try await engine.arriveFrom(departAt: when, from: [here.latitude, here.longitude], to: target, stops: via, personal: personal)
+        } catch {
+            timeNote = "Couldn't work out an estimate right now."
+        }
+    }
 
     // MARK: Driving
 
@@ -205,5 +294,57 @@ final class AppModel: ObservableObject {
         }
         out.append(geo[geo.count - 1])
         return out
+    }
+}
+
+struct StopPlace: Identifiable, Equatable {
+    let id = UUID()
+    var name: String
+    var lat: Double
+    var lon: Double
+}
+
+enum TimeMode: String, CaseIterable, Identifiable {
+    case arriveBy = "Arrive by", departAt = "Leave at"
+    var id: String { rawValue }
+}
+
+/// What people stop for on the way, mapped to Apple's place categories.
+enum StopCategory: String, CaseIterable, Identifiable {
+    case gas, ev, coffee, food, grocery, parking, pharmacy, restroom
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .gas: return "Gas"; case .ev: return "EV charging"; case .coffee: return "Coffee"; case .food: return "Food"
+        case .grocery: return "Groceries"; case .parking: return "Parking"; case .pharmacy: return "Pharmacy"; case .restroom: return "Restrooms"
+        }
+    }
+    var poi: [MKPointOfInterestCategory] {
+        switch self {
+        case .gas: return [.gasStation]; case .ev: return [.evCharger]; case .coffee: return [.cafe, .bakery]
+        case .food: return [.restaurant, .foodMarket]; case .grocery: return [.foodMarket, .store]; case .parking: return [.parking]
+        case .pharmacy: return [.pharmacy]; case .restroom: return [.restroom]
+        }
+    }
+}
+
+/// One place on the way, with what stopping there costs.
+struct AlongOption: Identifiable {
+    let id: String
+    let name: String
+    let address: String?
+    let lat: Double
+    let lon: Double
+    let aheadM: Double
+    let insertAt: Int
+    let addedS: Double?
+    let addedM: Double?
+    let etaMs: Double?
+    let trafficAware: Bool
+    let error: String?
+    init(result r: AlongResult) {
+        id = r.place.id; name = r.place.name; address = r.place.place.address; lat = r.place.place.lat; lon = r.place.place.lon
+        aheadM = r.place.aheadM; insertAt = r.plan.insertAt
+        addedS = r.cost?.addedS; addedM = r.cost?.addedM; etaMs = r.cost?.etaMs; trafficAware = r.cost?.trafficAware ?? false; error = r.error
     }
 }
