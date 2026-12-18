@@ -14,7 +14,7 @@ function engine(responses) {
   const ctx = {Math, JSON, Date, Promise, Array, Object, Number, String, Error, TypeError, RangeError, Map, Set, WeakMap, Symbol, Boolean, RegExp, isFinite, parseFloat, parseInt, encodeURIComponent, decodeURIComponent, Intl};
   ctx.globalThis = ctx;
   ctx.__native = {
-    setTimeout: (id, ms) => timers.set(id, setTimeout(() => { timers.delete(id); ctx.__fireTimer(id); }, Math.min(ms, 5))),
+    setTimeout: (id, ms) => timers.set(id, setTimeout(() => { timers.delete(id); ctx.__fireTimer(id); }, ms >= 5000 ? ms : Math.min(ms, 5))), // request timeouts stay real; short waits are sped up
     clearTimeout: id => { clearTimeout(timers.get(id)); timers.delete(id); },
     fetch: id => setImmediate(() => {
       const r = queue.shift();
