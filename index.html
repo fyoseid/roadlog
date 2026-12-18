@@ -79,6 +79,15 @@
   <div class="report-actions"><button type="button" data-vote="still" disabled>Still there</button><button type="button" data-vote="gone" disabled>Not there</button></div>
   <button type="button" data-report-close>Close</button>
 </dialog>
+<dialog id="driveStopDialog" aria-labelledby="driveStopTitle">
+  <h2 id="driveStopTitle">Find a stop ahead</h2>
+  <p>Park safely off the road before searching or changing your route. Not for use at traffic lights. Estimates exclude time spent at the stop.</p>
+  <label class="report-ack"><input id="driveStopAck" type="checkbox"> I am safely parked.</label>
+  <label for="driveStopCategory">Category</label><select id="driveStopCategory"></select>
+  <button type="button" id="driveStopSearch" disabled>Find stops</button>
+  <div id="driveStopResults" role="status"></div>
+  <button type="button" id="driveStopClose">Cancel</button>
+</dialog>
 <div id="simbar" class="hide" aria-label="Demo drive speed"><span>Demo</span><button data-x="1">1×</button><button data-x="4">4×</button><button data-x="12">12×</button></div>
 <section id="navbar" class="hide">
   <div class="r1">
@@ -86,6 +95,7 @@
     <div id="eta"><div class="t num" id="nleft"></div><div class="s num" id="nsub"></div></div>
     <button id="endbtn">End</button>
   </div>
+  <button id="driveStopButton" class="hide" type="button" disabled>Find a stop (parked)</button>
   <div id="roadSignPanel" aria-label="Upcoming mapped road signs"></div>
   <div id="trafficDelay" class="hide fine" role="status"></div>
   <div id="trafficLegend" class="hide"></div>
