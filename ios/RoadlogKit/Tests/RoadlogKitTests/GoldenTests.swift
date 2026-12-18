@@ -19,6 +19,17 @@ final class GoldenTests: XCTestCase {
         defer { Config.mapboxToken = saved }
         var compared = 0
         for sc in scenarios { compared += try await replay(sc) }
+        let leave = try XCTUnwrap(root["leave"] as? [[String: Any]])
+        XCTAssertGreaterThanOrEqual(leave.count, 8)
+        for (i, c) in leave.enumerated() {
+            let inp = c["input"] as! [String: Any]
+            let personal = (inp["personal"] as? [String: Any]).map { PersonalEstimate(n: $0["n"] as! Int, medianS: num($0["medianS"])!, lowS: num($0["lowS"])!, highS: num($0["highS"])!, confidence: $0["confidence"] as! String, scope: $0["scope"] as! String) }
+            let forecast = (inp["forecast"] as? Bool) ?? false
+            let plan = try inp["departAt"] != nil
+                ? Engine.planArrive(departAt: num(inp["departAt"])!, routeS: num(inp["routeS"])!, forecast: forecast, personal: personal)
+                : Engine.planLeave(arriveBy: num(inp["arriveBy"])!, routeS: num(inp["routeS"])!, forecast: forecast, personal: personal)
+            assertSame(try jsonValue(plan), c["expected"], "leave case \(i)")
+        }
         XCTAssertGreaterThan(compared, 500, "fix-by-fix outputs compared")
     }
 
@@ -44,6 +55,16 @@ final class GoldenTests: XCTestCase {
         }
         XCTAssertNil(exp["error"], "\(name): web engine failed but Swift planned a route")
         assertSame(try jsonValue(p), exp["plan"], "\(name) plan")
+        if let along = sc["along"] as? [String: Any] {
+            let fromM = num(along["fromM"])!
+            let raw = along["places"] as! [[String: Any]]
+            let places = raw.map { Place(id: $0["id"] as! String, name: $0["name"] as! String, lat: num($0["lat"])!, lon: num($0["lon"])!) }
+            let e = exp["along"] as! [String: Any]
+            assertSame(engine.corridorAhead(fromM: fromM, aheadM: 1500, sampleM: 200), e["corridor"], "\(name) along corridor")
+            assertSame(try jsonValue(engine.placesAlongRoute(places, fromM: fromM, bufferM: 300)), e["places"], "\(name) along places")
+            let stops = try raw.map { try jsonValue(engine.stopsWithPlace(fromM: fromM, lat: num($0["lat"])!, lon: num($0["lon"])!, alongM: num($0["alongM"])!)) }
+            assertSame(stops, e["stops"], "\(name) along stops")
+        }
         let started = try engine.startDrive(routeIndex: sc["routeIndex"] as? Int ?? 0, destinationName: sc["destName"] as? String ?? "Work")
         assertSame(try jsonValue(started), exp["start"], "\(name) start")
         let outputs = exp["outputs"] as! [Any]
