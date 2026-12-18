@@ -213,7 +213,7 @@ let follow = true, gpsDenied = false, firstFix = true, wakeLock = null, mini = n
 let toastT;
 function toast(msg, ms = 3500) { const t = $('toast'); t.textContent = msg; t.classList.remove('hide'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hide'), ms); }
 let sheetOpen = null;
-function sheet(id) { if(id!=='preview')resetPlanner(); if(id!==sheetOpen) { if(id) $(id).classList.remove('expanded','collapsed'); sheetOpen=id; } for (const s of ['preview', 'trips', 'report', 'list']) show(s, s === id); if (id !== 'list') show('areabtn', false); placeFabs(); }
+function sheet(id, {layout=true}={}) { if(id!=='preview')resetPlanner(); if(id!==sheetOpen) { if(id) $(id).classList.remove('expanded','collapsed'); sheetOpen=id; } for (const s of ['preview', 'trips', 'report', 'list']) show(s, s === id); if (id !== 'list') show('areabtn', false); if(layout)placeFabs(); }
 function placeFabs() {
   syncReportSafety();
   const open = ['preview', 'trips', 'report', 'list'].find(s => !$(s).classList.contains('hide'));
@@ -691,6 +691,9 @@ async function startDrive(demo) {
   const origin = {lat: +routeOrigin.ll[0].toFixed(5), lon: +routeOrigin.ll[1].toFixed(5), label: demo ? 'Demo start' : 'Your location'};
   drive = {demo, sim, hist, destination, roundTrip:plannedRoundTrip, session: createSession({kind, route, dest:destination, origin, clock}), route, gate: createRerouteGate({demo}),
     camera: createDriveCamera(), nav: createNavigator(route, NAV), guide: createSpokenGuidance({voice}), gps: null, gotFix: false, arriveHits: 0, watch: null};
+  // Close and cancel the planner before touching the map. The first fix/watchdog
+  // lays out the finished driving HUD; avoid measuring the old preview in between.
+  sheet(null,{layout:false}); show('results', false);
   syncReportSafety();
   const owner=drive;
   drive.glide=createDriveGlide({draw:point=>mv.moveMe(point),active:()=>drive===owner&&document.visibilityState!=='hidden'});
@@ -699,9 +702,8 @@ async function startDrive(demo) {
   drive.latestFix=null; drive.latestState=null; drive.trafficAt=routeSet?.requestedAt??null;
   // Traffic is optional; initialize again if a later reroute recovers from OSRM.
   ui.ensureTrafficMonitor(drive, () => drive===owner);
-  mv.setDest(destination); mv.setStops([]); mv.drawRoute(route,!demo); // only the chosen route while driving
-  mv.setTrafficPresentation(route,!demo&&ui.trafficFresh(ui.trafficDataAge(route,null,drive.trafficAt)));
-  sheet(null); show('results', false);
+  mv.setDest(destination); mv.setStops([]);
+  mv.beginDrive(route,!demo&&ui.trafficFresh(ui.trafficDataAge(route,null,drive.trafficAt)));
   document.body.classList.add('driving');
   show('top', false); show('fabs', false); show('banner', true); show('navbar', true); showRouteInfo('', route); show('mute', true); renderMute();
   follow = true; show('recenter', false);
@@ -775,7 +777,10 @@ function onDriveFix(fix) {
   mv.setMe(displayPoint, null, live.heading);
   if(st.routeState==='on_route') {
     let lo=0,hi=r.cum.length-1;while(hi-lo>1){const mid=(lo+hi)>>1;if(r.cum[mid]<=st.alongM)lo=mid;else hi=mid;}
-    mv.setProgress(r,lo,pointAt(r,st.alongM),st.alongM);
+    if(st.alongM>0 || drive.progressDrawn) {
+      mv.setProgress(r,lo,pointAt(r,st.alongM),st.alongM);
+      drive.progressDrawn=true;
+    }
   }
   const zoom = drive.camera.update(st, fix, live, r, performance.now());
   drive.cameraPoint = displayPoint;
