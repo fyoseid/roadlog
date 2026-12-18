@@ -89,6 +89,13 @@ public struct CameraView: Codable, Equatable, Sendable {
     public var distanceM: Double { 156_543.0 * 400 / pow(2, zoom) }
 }
 
+/// Where to draw the car between GPS fixes.
+public struct CarPosition: Codable, Equatable, Sendable {
+    public let lat: Double
+    public let lon: Double
+    public let alongM: Double?
+}
+
 public struct DriveUpdate: Codable, Sendable {
     public let state: NavState
     /// Lines to speak now, in order.

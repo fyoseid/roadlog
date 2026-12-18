@@ -14,6 +14,7 @@ import {createTracker} from '../../js/tracker.js';
 import * as stats from '../../js/stats.js';
 import {createReports, reportsAhead, REPORT_TYPES, ageText} from '../../js/reports.js';
 import {createCamera} from '../../js/nav/camera.js';
+import {createGlide} from '../../js/nav/glide.js';
 import {bearing} from '../../js/geo.js';
 
 export const version = 1;
@@ -40,7 +41,8 @@ export async function planRoutes(from, to, opts = {}) {
 export function startDrive(routeIndex = 0, destName = '') {
   const route = lastSet?.routes?.[routeIndex];
   if (!route) throw new Error('No planned route');
-  drive = {route, destName, nav: createNavigator(route, NAV), guide: createGuidance(), speed: createSpeedWatch(), gap: createGapEstimator(), tracker: createTracker(Date.now()), reports: createReports(), alerted: new Set(), camera: createCamera()};
+  drive = {route, destName, nav: createNavigator(route, NAV), guide: createGuidance(), speed: createSpeedWatch(), gap: createGapEstimator(), tracker: createTracker(Date.now()), reports: createReports(), alerted: new Set(), camera: createCamera(), glide: createGlide()};
+  drive.glide.setRoute(route);
   return slim(route);
 }
 
@@ -60,6 +62,7 @@ export function update(fix) {
     if (drive.alerted.has(report.id)) continue; drive.alerted.add(report.id);
     alerts.push({type: report.type, label: REPORT_TYPES[report.type].label, aheadM: Math.round(aheadM)}); break;
   }
+  drive.glide.fix({lat: fix?.lat, lon: fix?.lon, speedMps: fix?.speed, t: now, alongM: st.gps === 'ok' && st.routeState === 'on_route' ? st.alongM : null});
   const g0 = drive.nav.route.geometry, si = Math.min(Math.max(0, st.segIndex ?? 0), g0.length - 2);
   const camera = drive.camera.update({speedMps: fix?.speed, heading: fix?.heading, toManeuverM: st.toManeuverM, stepType: st.step?.type, modifier: st.step?.modifier,
     routeBearing: bearing(g0[si], g0[si + 1]), t: now});
@@ -72,9 +75,11 @@ export async function reroute(from, heading) {
   if (!drive) return null;
   const stops = remainingStops(drive.route, drive.last ?? {});
   const set = await routing.rerouteRoutes(from, drive.route.geometry.at(-1), {heading, stops, avoid: drive.route.avoidRequested || []});
-  const r = set.routes[0]; drive.route = r; drive.nav.setRoute(r); drive.guide.reset?.();
+  const r = set.routes[0]; drive.route = r; drive.nav.setRoute(r); drive.guide.reset?.(); drive.glide.setRoute(drive.nav.route);
   return slim(r);
 }
+// Where to draw the car at time t (ms), moving smoothly between fixes: {lat, lon, alongM} or null.
+export function carAt(t) { return drive ? drive.glide.at(t) : null; }
 export function endDrive() { const d = drive; drive = null; return d ? d.tracker.summary(Date.now()) : null; }
 export function addReport(type, lat, lon, heading = null) { return createReports().add({type, lat, lon, heading}); }
 export function activeReports() { return createReports().active(); }

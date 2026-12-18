@@ -140,7 +140,7 @@ export async function record() {
     exp.start = plain(E.startDrive(sc.routeIndex || 0, sc.destName ?? 'Work'));
     exp.outputs = [];
     for (const ev of sc.events) {
-      if (ev.fix) exp.outputs.push(strip(plain(E.update(ev.fix))));
+      if (ev.fix) { const u = strip(plain(E.update(ev.fix))); if (u) u.car = plain(E.carAt(ev.fix.t + 500)); exp.outputs.push(u); }
       else exp.outputs.push({reroute: plain(await E.reroute(ev.reroute.from, ev.reroute.heading))});
     }
     exp.end = strip({summary: plain(E.endDrive())}).summary;
