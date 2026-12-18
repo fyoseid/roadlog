@@ -59,3 +59,21 @@ test('name regex ignores apostrophes', () => {
   assert.ok(re.test("Casey's")); assert.ok(re.test('Caseys General Store')); assert.ok(!re.test('Mr Kasey'));
   assert.ok(new RegExp(nameRegex(norm('home depot')), 'i').test('The Home Depot'));
 });
+
+import {searchPhoton,reverse} from '../js/search.js';
+test('house number without a street does not become a verified Photon or reverse address',async()=>{
+  const previous=globalThis.fetch;
+  const properties={name:'Cafe',housenumber:'123',city:'Lenexa',state:'Kansas',osm_type:'N',osm_id:1};
+  globalThis.fetch=async()=>({ok:true,json:async()=>({features:[{geometry:{coordinates:[-94,39]},properties}]})});
+  try{
+    let [r]=await searchPhoton('Cafe',[39,-94]);
+    assert.equal(r.hasStreet,false);assert.equal(r.address,'Lenexa, Kansas');
+    assert.equal(await reverse(r,undefined,false),'');
+    properties.street='Main St';
+    [r]=await searchPhoton('Cafe',[39,-94]);
+    assert.equal(r.hasStreet,true);assert.equal(r.address,'123 Main St, Lenexa, Kansas');
+    assert.equal(await reverse(r,undefined,false),'123 Main St, Lenexa, Kansas');
+    properties.street=' ';
+    [r]=await searchPhoton('Cafe',[39,-94]);assert.equal(r.hasStreet,false);
+  }finally{globalThis.fetch=previous;}
+});
