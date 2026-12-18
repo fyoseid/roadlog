@@ -216,7 +216,7 @@ export function createMapView(el,initialTheme='day') {
   const clearTraffic=()=>{for(const x of trafficLayers)map.removeLayer(x.line);trafficLayers=[];};
   const drawTraffic=(route,enabled=true,alongM)=>{clearTraffic();trafficEnabled=enabled;trafficSource=trafficSnapshot(route,alongM);if(!enabled)return;
     trafficLayers=trafficParts(route,alongM).filter(part=>!Number.isFinite(alongM)||part.toM>alongM).map(part=>({part,line:L.polyline(trafficGeometry(route,part,Number.isFinite(alongM)?alongM:part.fromM),{color:part.color,weight:6.5,opacity:1,interactive:false,lineJoin:'round'}).addTo(map)}));};
-  let me = null, acc = null, dest = null, routeCase = null, routeLine = null, doneLine = null, heading = 0, navMode = false;
+  let me = null, acc = null, dest = null, routeCase = null, routeLine = null, doneLine = null, previewRoute = null, heading = 0, navMode = false;
 
   const dotIcon = L.divIcon({className: '', html: '<div class="dot"></div>', iconSize: [20, 20], iconAnchor: [10, 10]});
   const carIcon = () => L.divIcon({className: '', html: `<div class="car" style="transform:rotate(${heading}deg)">${carSvg}</div>`, iconSize: [34, 34], iconAnchor: [17, 17]});
@@ -285,11 +285,25 @@ export function createMapView(el,initialTheme='day') {
         altLines.push(c, l);
       });
       const r = routes[sel];
+      previewRoute = r;
       routeCase = L.polyline(r.geometry, {color: '#193d80', weight: 11, opacity: .95, lineJoin: 'round'}).addTo(map);
       routeLine = L.polyline(r.geometry, {color: r.trafficAware?'#8a97a7':'#3677f5', weight: 6.5, opacity: 1, lineJoin: 'round'}).addTo(map);
       drawTraffic(r);
     },
+    // Starting the selected preview does not require rebuilding its two full polylines.
+    // A different route (or a previously driven route) still needs the normal redraw.
+    beginDrive(route, traffic) {
+      if (previewRoute !== route || !routeCase || !routeLine) {
+        this.drawRoute(route,traffic);
+        return;
+      }
+      previewRoute = null;
+      for (const l of altLines) map.removeLayer(l);
+      altLines = [];
+      this.setTrafficPresentation(route,traffic);
+    },
     drawRoute(route, traffic=true) {
+      previewRoute = null;
       clearTraffic();
       for (const l of altLines) map.removeLayer(l); altLines = [];
       for (const l of [routeCase, routeLine, doneLine]) if (l) map.removeLayer(l);

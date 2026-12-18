@@ -102,3 +102,35 @@ public struct LeavePlan: Equatable, Sendable, Encodable {
         try c.encode(estimate.basis, forKey: .basis); try c.encode(estimate.sources, forKey: .sources); try c.encode(estimate.estimate, forKey: .estimate)
     }
 }
+
+/// One of your past trips to a place, for personal estimates.
+public struct PastTrip: Sendable {
+    public var departedAt: Date
+    public var durationS: Double
+    public init(departedAt: Date, durationS: Double) { self.departedAt = departedAt; self.durationS = durationS }
+}
+
+extension LeaveBy {
+    public static let minTripsForPattern = 3
+
+    /// Port of js/stats.js predictTrip: how long the drive usually takes you, from your own trips to the
+    /// same place. Prefers trips at the same part of the day and day type; else all of them. Median,
+    /// middle-half range, confidence low (3-4 trips), medium (5-9), high (10+). nil under 3 trips.
+    public static func predict(_ trips: [PastTrip], when: Date, calendar: Calendar = .current) -> PersonalEstimate? {
+        func daypart(_ h: Int) -> String { h < 5 ? "night" : h < 11 ? "morning" : h < 16 ? "midday" : h < 20 ? "evening" : "night" }
+        func weekend(_ d: Date) -> Bool { let w = calendar.component(.weekday, from: d); return w == 1 || w == 7 }
+        let all = trips.filter { $0.durationS.isFinite && $0.durationS > 0 }
+        let part = daypart(calendar.component(.hour, from: when)), wk = weekend(when)
+        let same = all.filter { daypart(calendar.component(.hour, from: $0.departedAt)) == part && weekend($0.departedAt) == wk }
+        let use = same.count >= minTripsForPattern ? same : all
+        guard use.count >= minTripsForPattern else { return nil }
+        let d = use.map(\.durationS).sorted()
+        func q(_ p: Double) -> Double {
+            let i = Double(d.count - 1) * p, lo = Int(i.rounded(.down)), hi = Int(i.rounded(.up))
+            return d[lo] + (d[hi] - d[lo]) * (i - Double(lo))
+        }
+        return PersonalEstimate(n: use.count, medianS: jsRound(q(0.5)), lowS: jsRound(q(0.25)), highS: jsRound(q(0.75)),
+                                confidence: use.count >= 10 ? "high" : use.count >= 5 ? "medium" : "low",
+                                scope: same.count >= minTripsForPattern ? "same_time" : "all")
+    }
+}

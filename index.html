@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.css">
-<link rel="stylesheet" href="releases/600ff68/css/app.css">
+<link rel="stylesheet" href="releases/2b0de47/css/app.css">
 <meta name="roadlog-feedback-endpoint" content="">
 </head>
 <body>
@@ -25,7 +25,7 @@
     <button id="closeSearch" class="iconbtn hide" aria-label="Close search menu" title="Close search menu">Done</button>
   </div>
   <div id="results" class="hide" aria-label="Search results"></div>
-  <div id="buildVersion" class="build-version">Build 600ff68 + feedback test</div>
+  <div id="buildVersion" class="build-version">Build 2b0de47 + feedback test</div>
 </div>
 
 <div id="fabs">
@@ -80,6 +80,15 @@
   <div class="report-actions"><button type="button" data-vote="still" disabled>Still there</button><button type="button" data-vote="gone" disabled>Not there</button></div>
   <button type="button" data-report-close>Close</button>
 </dialog>
+<dialog id="driveStopDialog" aria-labelledby="driveStopTitle">
+  <h2 id="driveStopTitle">Find a stop ahead</h2>
+  <p>Park safely off the road before searching or changing your route. Not for use at traffic lights. Estimates exclude time spent at the stop.</p>
+  <label class="report-ack"><input id="driveStopAck" type="checkbox"> I am safely parked.</label>
+  <label for="driveStopCategory">Category</label><select id="driveStopCategory"></select>
+  <button type="button" id="driveStopSearch" disabled>Find stops</button>
+  <div id="driveStopResults" role="status"></div>
+  <button type="button" id="driveStopClose">Cancel</button>
+</dialog>
 <div id="simbar" class="hide" aria-label="Demo drive speed"><span>Demo</span><button data-x="1">1×</button><button data-x="4">4×</button><button data-x="12">12×</button><button type="button" id="demoFeedback">Feedback</button></div>
 <section id="navbar" class="hide">
   <div class="r1">
@@ -87,6 +96,7 @@
     <div id="eta"><div class="t num" id="nleft"></div><div class="s num" id="nsub"></div></div>
     <button id="endbtn">End</button>
   </div>
+  <button id="driveStopButton" class="hide" type="button" disabled>Find a stop (parked)</button>
   <div id="roadSignPanel" aria-label="Upcoming mapped road signs"></div>
   <div id="trafficDelay" class="hide fine" role="status"></div>
   <div id="trafficLegend" class="hide"></div>
@@ -123,6 +133,6 @@
   <h3>Feedback on this phone</h3>
   <ul></ul>
 </dialog>
-<script type="module" src="releases/600ff68/js/app.js"></script>
+<script type="module" src="releases/2b0de47/js/app.js"></script>
 </body>
 </html>

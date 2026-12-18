@@ -265,6 +265,8 @@ public struct RouteRequest: Sendable {
 /// Fetches routes: Mapbox (live traffic) when a token is set, otherwise or on failure the OSRM server.
 public struct RoutingClient: Sendable {
     public var session: URLSession
+    /// When set, every answer from the route service is kept here (for drive recordings).
+    public var log: ResponseLog?
     public init(session: URLSession = .shared) { self.session = session }
 
     public static var trafficConfigured: Bool { !Config.mapboxToken.isEmpty }
@@ -288,14 +290,16 @@ public struct RoutingClient: Sendable {
         do { (data, resp) = try await session.data(for: req) }
         catch is CancellationError { throw RoutingError("aborted", "Routing request was aborted") }
         catch let e as URLError {
+            if e.code != .cancelled { log?.add(status: 0, data: Data()) }
             switch e.code {
             case .cancelled: throw RoutingError("aborted", "Routing request was aborted")
             case .timedOut: throw RoutingError("timeout", "Routing request timed out")
             default: throw RoutingError("network", "Could not reach the routing service")
             }
         }
-        catch { throw RoutingError("network", "Could not reach the routing service") }
+        catch { log?.add(status: 0, data: Data()); throw RoutingError("network", "Could not reach the routing service") }
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 200
+        log?.add(status: status, data: data)
         var set = try Provider.parse(kind: kind, status: status, data: data, maxRoutes: maxRoutes, alternatives: alternatives,
                                      origin: q.origin, destination: q.destination, stops: q.stops, avoid: avoid)
         set.departAt = forecastAt

@@ -9,13 +9,21 @@ final class StubProtocol: URLProtocol {
     nonisolated(unsafe) static var body = Data()
     nonisolated(unsafe) static var status = 200
     nonisolated(unsafe) static var requests: [URL] = []
+    /// When not nil, answers are taken from here in order (status 0 = network error) instead of body/status.
+    nonisolated(unsafe) static var queue: [(Int, Data)]? = nil
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         Self.requests.append(request.url!)
-        let response = HTTPURLResponse(url: request.url!, statusCode: Self.status, httpVersion: nil, headerFields: nil)!
+        var status = Self.status, body = Self.body
+        if Self.queue != nil {
+            guard !Self.queue!.isEmpty else { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)); return }
+            (status, body) = Self.queue!.removeFirst()
+            if status <= 0 { client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost)); return }
+        }
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Self.body)
+        client?.urlProtocol(self, didLoad: body)
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
@@ -141,6 +149,39 @@ final class EngineTests: XCTestCase {
         XCTAssertTrue(u.contains("&depart_at=2027-01-04T14:35:20Z&access_token="), u)
         let o = Provider.url(kind: "osrm", origin: [39, -94], destination: [39.1, -94], stops: [], alternatives: false, heading: nil, avoid: [], departAt: 1799073320000)!.absoluteString
         XCTAssertFalse(o.contains("depart_at"))
+    }
+
+    func testPersonalEstimateLikeWebPredictTrip() {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
+        let mon8 = Date(timeIntervalSince1970: 1799053200)   // Mon 2027-01-04 08:00 UTC
+        let day = 86400.0
+        XCTAssertNil(LeaveBy.predict([PastTrip(departedAt: mon8, durationS: 600), PastTrip(departedAt: mon8, durationS: 700)], when: mon8, calendar: cal))
+        let mornings = [600.0, 660, 720, 780, 1200].enumerated().map { PastTrip(departedAt: mon8.addingTimeInterval(Double($0.offset) * day), durationS: $0.element) }
+        let evening = (0..<3).map { PastTrip(departedAt: mon8.addingTimeInterval(Double($0) * day + 10 * 3600), durationS: 2000) }
+        let p = LeaveBy.predict(mornings + evening, when: mon8, calendar: cal)!
+        XCTAssertEqual(p.scope, "same_time"); XCTAssertEqual(p.n, 5); XCTAssertEqual(p.confidence, "medium")
+        XCTAssertEqual([p.medianS, p.lowS, p.highS], [720, 660, 780])
+        let night = LeaveBy.predict(mornings + evening, when: mon8.addingTimeInterval(-6 * 3600), calendar: cal)!
+        XCTAssertEqual(night.scope, "all"); XCTAssertEqual(night.n, 8)
+    }
+
+    func testParkedCarAndShareETA() {
+        let now = 1799073320000.0
+        let good = ParkedCar.at(fix: Fix(lat: 38.85, lon: -94.83, acc: 12, speed: 0, heading: nil, t: now), destination: [38.86, -94.84], placeName: "Clinic", now: now)!
+        XCTAssertEqual([good.lat, good.lon], [38.85, -94.83]); XCTAssertFalse(good.approximate)
+        let rough = ParkedCar.at(fix: Fix(lat: 38.85, lon: -94.83, acc: 120, speed: 0, heading: nil, t: now), destination: [38.86, -94.84], placeName: "Clinic", now: now)!
+        XCTAssertEqual([rough.lat, rough.lon], [38.86, -94.84]); XCTAssertTrue(rough.approximate)
+        XCTAssertNil(ParkedCar.at(fix: nil, destination: nil, placeName: "", now: now))
+        let store = ParkedCarStore(defaults: UserDefaults(suiteName: "park-\(UUID().uuidString)")!)
+        XCTAssertNil(store.load()); store.save(good); XCTAssertEqual(store.load(), good); store.clear(); XCTAssertNil(store.load())
+
+        let t = ShareETA.text(destName: "Olathe Medical Center", lat: 38.8536, lon: -94.8325, etaMs: now + 12 * 60000 + 20000, now: now,
+                              timeZone: TimeZone(identifier: "America/Chicago")!, locale: Locale(identifier: "en_US_POSIX"))!
+        XCTAssertTrue(t.hasPrefix("I'm on my way to Olathe Medical Center. I should get there around 8:47"), t)
+        XCTAssertTrue(t.contains("(about 12 min)"), t)
+        XCTAssertTrue(t.hasSuffix("Map: https://maps.apple.com/?ll=38.85360,-94.83250&q=Olathe%20Medical%20Center"), t)
+        XCTAssertNil(ShareETA.text(destName: "x", lat: 0, lon: 0, etaMs: nil, now: now))
+        XCTAssertTrue(ShareETA.text(destName: "", lat: 0, lon: 0, etaMs: now + 2 * 3600000, now: now)!.contains("about 2 h 0 min"))
     }
 
     func testWording() {

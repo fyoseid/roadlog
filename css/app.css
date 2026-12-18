@@ -400,6 +400,15 @@ body.driving #reportfab{left:auto;right:12px;bottom:calc(var(--nav-h) + 128px)}
 .route-planner label{display:block;margin:8px 0;color:var(--ink);font-size:13px}
 .route-planner select,.route-planner input{display:block;box-sizing:border-box;width:100%;min-width:0;min-height:44px;margin-top:4px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--soft);color:var(--ink);font:inherit;font-size:16px}
 .route-planner>.ghost{width:100%}.route-planner li .planner-add{font-size:13px;padding:8px;white-space:nowrap}
+
+#driveStopButton{margin-top:8px;width:100%;min-height:44px;background:var(--soft);color:var(--ink);border:1px solid var(--line);border-radius:12px;font:inherit;font-weight:600}
+#driveStopButton:disabled{opacity:.48}
+#driveStopDialog{max-height:80dvh;overflow:auto;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:18px;width:min(88vw,420px);padding:18px}
+#driveStopDialog select,#driveStopDialog button{display:block;width:100%;min-height:44px;margin:8px 0;font:inherit;border:1px solid var(--line);border-radius:10px;background:var(--soft);color:var(--ink)}
+#driveStopDialog button:disabled{opacity:.48}
+#driveStopDialog ol{padding-left:20px}
+#driveStopDialog li{padding:8px 0;border-bottom:1px solid var(--line)}
+#driveStopDialog::backdrop{background:#14263d88}
 #feedbackDialog { box-sizing:border-box; width:min(92vw,29rem); color:#172033; background:#fff; border:0; border-radius:1rem; padding:1.2rem; max-height:85dvh; overflow:auto; }
 #feedbackDialog::backdrop { background:#11182799; }
 #feedbackDialog label:not([hidden]) { display:grid; gap:.35rem; margin:.7rem 0; }
