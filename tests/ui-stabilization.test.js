@@ -740,3 +740,15 @@ test('drive startup reuses the selected map paths, removes alternatives and demo
    assert.ok([...active].some(x=>x.opts.color==='#3677f5'&&x.points===alt.coords));
  } finally{globalThis.L=oldL;globalThis.window=oldWindow;}
 });
+
+import {reportFabLayout} from '../js/ui.js';
+test('report control stays above short sheets, clears the sign legend, and hides with tall planners',()=>{
+ const viewportHeight=844;
+ const state={driving:false,viewportHeight};
+ assert.deepEqual(reportFabLayout({...state,sheetHeight:0}),{visible:true,bottom:'',legendBottom:''});
+ assert.deepEqual(reportFabLayout({...state,sheetHeight:105,showLegend:true}),{visible:true,bottom:'119px',legendBottom:'177px'});
+ assert.deepEqual(reportFabLayout({...state,sheetHeight:500,showLegend:true}),{visible:true,bottom:'514px',legendBottom:'572px'});
+ assert.equal(reportFabLayout({...state,sheetHeight:709,showLegend:false}).visible,false);
+ assert.equal(reportFabLayout({...state,sheetHeight:510,showLegend:true}).legendBottom,'522px');
+ assert.deepEqual(reportFabLayout({...state,driving:true,sheetHeight:709}),{visible:true,bottom:'',legendBottom:''});
+});

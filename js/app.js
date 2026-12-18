@@ -220,6 +220,10 @@ function placeFabs() {
   const h = open ? $(open).offsetHeight : 0;
   show('fabs', !drive && h < innerHeight * 0.6); // a tall sheet covers the buttons, so hide them
   $('fabs').style.bottom = open ? (h + 14) + 'px' : '';
+  const showLegend=open==='preview' && !!route?.routeSigns?.length && h<innerHeight*.65;
+  const reportLayout=ui.reportFabLayout({driving:!!drive,sheetHeight:h,viewportHeight:innerHeight,showLegend});
+  show('reportfab',reportLayout.visible);
+  $('reportfab').style.bottom=reportLayout.bottom;
   if(drive) {
     $('road-sign-legend').style.bottom='';
     const navH=$('navbar').offsetHeight;
@@ -228,12 +232,18 @@ function placeFabs() {
     $('compass').style.top='calc(var(--sat) + '+(bannerH+24)+'px)';
   } else {
     $('compass').style.top='calc(var(--sat) + 84px)';
-    show('road-sign-legend',open==='preview' && !!route?.routeSigns?.length && h<innerHeight*.65);
-    $('road-sign-legend').style.bottom=(h+12)+'px';
+    show('road-sign-legend',showLegend);
+    $('road-sign-legend').style.bottom=reportLayout.legendBottom;
   }
 }
 window.addEventListener('resize', placeFabs);
-installSheetGestures(['preview','trips','report','list'].map($),placeFabs);
+const sheets=['preview','trips','report','list'].map($);
+installSheetGestures(sheets,placeFabs);
+// Planner results, fonts and traffic text can resize a sheet without a window resize.
+if(typeof ResizeObserver==='function'){
+  const observer=new ResizeObserver(()=>{if(sheetOpen&&!drive)placeFabs();});
+  for(const el of sheets)observer.observe(el);
+}
 
 /* ---------- Upcoming turns: display only; navigation engine remains authoritative ---------- */
 let turnsOpen=false, renderedTurnList='';
