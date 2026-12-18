@@ -470,6 +470,26 @@ body.view3d .map-compass{display:none}
 .layer-toggles button[aria-pressed=true]{background:var(--primary);border-color:var(--primary)}
 .layer-toggles button{border-radius:12px}
 #mute{color:var(--ink)}
+/* Testers map + track timing */
+.tester{position:relative}
+.tester-dot{width:16px;height:16px;border-radius:50%;background:#16a34a;border:2.5px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);position:relative}
+.tester-dot.demo{background:#a8834a}
+.tester-dot i{position:absolute;left:50%;top:-9px;width:0;height:0;margin-left:-4px;border:4px solid transparent;border-bottom:7px solid #16a34a;transform-origin:4px 13px}
+.tester-dot.demo i{border-bottom-color:#a8834a}
+.tester span{position:absolute;left:20px;top:-2px;white-space:nowrap;font:600 11px/1.6 -apple-system,system-ui,sans-serif;color:var(--ink);background:var(--glass);border:1px solid var(--glass-line);padding:0 6px;border-radius:8px;box-shadow:0 1px 4px rgba(0,0,0,.15)}
+.tester-name{display:block;font-size:13px;font-weight:600;color:var(--ink);margin:4px 0 8px}
+.tester-name input{display:block;width:100%;box-sizing:border-box;min-height:42px;margin-top:4px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--soft);color:var(--ink);font:inherit;font-size:16px}
+.track-open{width:100%;margin:6px 0 2px}
+#trackDialog{width:min(92vw,440px);max-height:88dvh;overflow:auto;padding:18px}
+#trackDialog h2{margin:0 0 6px;letter-spacing:-.03em}
+#trackDialog .primary,#trackDialog .ghost{width:100%;margin-top:10px}
+.run-choices{margin:10px 0}
+.run-time{font-size:46px;font-weight:750;letter-spacing:-.04em;text-align:center;margin:8px 0 4px}
+.run-time small{font-size:18px;margin-left:2px;color:var(--mute)}
+.run-bar{height:6px;background:var(--soft);border-radius:4px;overflow:hidden}
+.run-bar i{display:block;height:100%;background:var(--primary)}
+#trackBoard ol{padding-left:22px;margin:4px 0}
+#trackBoard li{padding:5px 0;border-bottom:1px solid var(--line);font-size:14px}
 #feedbackDialog { box-sizing:border-box; width:min(92vw,29rem); color:#172033; background:#fff; border:0; border-radius:1rem; padding:1.2rem; max-height:85dvh; overflow:auto; }
 #feedbackDialog::backdrop { background:#11182799; }
 #feedbackDialog label:not([hidden]) { display:grid; gap:.35rem; margin:.7rem 0; }

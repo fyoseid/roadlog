@@ -11,7 +11,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.css">
-<link rel="stylesheet" href="releases/bafde81/css/app.css">
+<link rel="stylesheet" href="releases/512bf6d/css/app.css">
 <meta name="roadlog-feedback-endpoint" content="">
 </head>
 <body>
@@ -27,7 +27,7 @@
     <button id="closeSearch" class="iconbtn hide" aria-label="Close search menu" title="Close search menu">Done</button>
   </div>
   <div id="results" class="hide" aria-label="Search results"></div>
-  <div id="buildVersion" class="build-version">Build bafde81 + feedback test</div>
+  <div id="buildVersion" class="build-version">Build 512bf6d + feedback test</div>
 </div>
 
 <div id="fabs">
@@ -74,10 +74,26 @@
     <div class="theme-choices"><button type="button" data-view-choice="2d" aria-pressed="true">2D</button><button type="button" data-view-choice="3d" aria-pressed="false">3D</button></div>
     <p class="report-meta">2D keeps north up on a flat map. 3D tilts the map and turns it with you. Both zoom in on you when a drive starts.</p>
   </fieldset>
+  <h3 class="settings-sub">Testers map</h3>
+  <label class="tester-name">Your name on the map<input id="testerName" maxlength="24" autocomplete="off"></label>
+  <div class="report-actions layer-toggles"><button type="button" id="shareToggle" aria-pressed="false">Share my location with testers</button><button type="button" id="demoTestersToggle" aria-pressed="false">Demo testers</button></div>
+  <p class="report-meta" id="testersCount"></p>
+  <button type="button" id="trackOpen" class="ghost track-open">Track timing (race tracks only)</button>
   <h3 class="settings-sub">Map symbols</h3>
   <div class="report-actions layer-toggles"><button type="button" data-layer="signs" aria-pressed="true">Mapped signs</button><button type="button" data-layer="reports" aria-pressed="true">Reports</button></div>
   <p class="report-meta">Hidden symbols still give their warnings while you drive.</p>
   <button type="button" data-report-close>Done</button>
+</dialog>
+<dialog id="trackDialog" aria-labelledby="trackTitle">
+  <h2 id="trackTitle">Track timing</h2>
+  <p class="report-meta" id="trackWhere"></p>
+  <div class="theme-choices run-choices"><button type="button" data-run="quarter" aria-pressed="true">1/4 mi</button><button type="button" data-run="half" aria-pressed="false">1/2 mi</button><button type="button" data-run="mile" aria-pressed="false">1 mi</button><button type="button" data-run="five" aria-pressed="false">5 mi</button></div>
+  <div id="trackLive" role="status"></div>
+  <button type="button" id="trackArm" class="primary" disabled>Arm timer</button>
+  <h3 class="settings-sub">Leaderboard</h3>
+  <div id="trackBoard"></div>
+  <p class="report-meta">Runs start from a stop and only count on a mapped race track or drag strip. Leaving the track ends the run. Follow the track's rules and safety staff.</p>
+  <button type="button" id="trackClose" class="ghost">Done</button>
 </dialog>
 <dialog id="reportCard" aria-labelledby="reportCardTitle">
   <h2 id="reportCardTitle"></h2>
@@ -140,6 +156,6 @@
   <h3>Feedback on this phone</h3>
   <ul></ul>
 </dialog>
-<script type="module" src="releases/bafde81/js/app.js"></script>
+<script type="module" src="releases/512bf6d/js/app.js"></script>
 </body>
 </html>
