@@ -19,7 +19,7 @@ jobs:
 
   # Same tests on a Mac, plus the live JavaScriptCore cross-check (JSReferenceTests).
   engine-on-macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -33,7 +33,7 @@ jobs:
         run: swift test
 
   app-build:
-    runs-on: macos-14
+    runs-on: macos-latest
     needs: swift-engine-linux
     steps:
       - uses: actions/checkout@v4
