@@ -33,7 +33,25 @@ const show = (id, on) => {
     $('q').setAttribute('aria-expanded', String(on));
   }
 };
-const mv = createMapView('map');
+const safeStorage = () => { try { return window.localStorage; } catch { return null; } };
+let appearance=ui.readTheme(safeStorage());
+let appliedAppearance=ui.resolveTheme(appearance);
+document.documentElement.dataset.appearance=appliedAppearance;
+const mv = createMapView('map',appliedAppearance);
+function applyAppearance() {
+  const next=ui.resolveTheme(appearance);
+  if(next!==appliedAppearance){
+    appliedAppearance=next;
+    document.documentElement.dataset.appearance=next;
+    mv.setTheme(next);
+  }
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content',next==='night'?'#101a29':'#14263d');
+  for(const b of $('layersDialog').querySelectorAll('[data-theme-choice]'))b.setAttribute('aria-pressed',String(b.dataset.themeChoice===appearance));
+}
+applyAppearance();
+setInterval(applyAppearance,30000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)applyAppearance();});
+window.addEventListener('storage',e=>{if(e.key===ui.THEME_KEY||e.key===null){appearance=ui.readTheme(safeStorage());applyAppearance();}});
 let markerSelector = null;
 loadMarkerSelector(roadInfo).then(select => { markerSelector = select; });
 const hudEl = {banner: $('banner'), arrow: $('arrow'), bdist: $('bdist'), binstr: $('binstr'), bthen: $('bthen'), blanes: $('blanes'), spd: $('spd'), nleft: $('nleft'), nsub: $('nsub'), hud2: $('hud2')};
@@ -160,10 +178,11 @@ function applyLayers() {
   const v = loadLayers();
   for (const k of ['signs', 'reports']) { mv.setLayerVisible(k, v[k] !== false); const b = $('layersDialog').querySelector(`[data-layer="${k}"]`); if (b) b.setAttribute('aria-pressed', String(v[k] !== false)); }
 }
-$('layersbtn').addEventListener('click', () => { applyLayers(); $('layersDialog').showModal(); });
+$('layersbtn').addEventListener('click', () => { applyLayers(); applyAppearance(); $('layersDialog').showModal(); });
 $('layersDialog').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.reportClose !== undefined) { $('layersDialog').close(); return; }
+  if(b.dataset.themeChoice){appearance=ui.saveTheme(b.dataset.themeChoice,safeStorage());applyAppearance();return;}
   const k = b.dataset.layer; if (!k) return;
   const v = loadLayers(); v[k] = !(v[k] !== false);
   try { localStorage.setItem(LAYERS_KEY, JSON.stringify(v)); } catch {}

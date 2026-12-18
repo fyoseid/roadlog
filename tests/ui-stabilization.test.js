@@ -593,8 +593,9 @@ test('demo route feeds accepted navigator maneuvers into the web camera without 
  assert.ok(output.some(x=>x.distance>1000&&x.zoom<15),'highway zooms out');
  assert.ok(output.some(x=>x.type==='turn'&&x.distance<150&&x.zoom>=16.5),'closes in as turn approaches');
  for(let i=1;i<output.length;i++)assert.ok(Math.abs(output[i].zoom-output[i-1].zoom)<=.501,'no abrupt zoom');
+});
+
 import {createDriveGlide} from '../js/mapview.js';
-import {createNavigator} from '../js/nav/progress.js';
 function glideHarness() {
   let time=10000, next=0, active=true;
   const frames=new Map(), draws=[];
@@ -673,4 +674,36 @@ test('web glide consumes normalized navigator route and the established marker s
   assert.equal(h.frames.size,1);h.advance(500);
   assert.ok(h.draws.at(-1)[0]>p[0]);
   assert.equal(nav.update(null,fix.t+500).alongM,state.alongM);
+});
+
+import {normalizeTheme,resolveTheme,readTheme,saveTheme,THEME_KEY} from '../js/ui.js';
+import {nightPaint,applyVectorTheme} from '../js/mapstyle.js';
+test('automatic appearance follows local hour; explicit choices override it',()=>{
+  for(const [hour,mode] of [[0,'night'],[6,'night'],[7,'day'],[18,'day'],[19,'night'],[23,'night']]){
+    assert.equal(resolveTheme('auto',hour),mode);
+    assert.equal(resolveTheme('day',hour),'day');assert.equal(resolveTheme('night',hour),'night');
+  }
+  assert.equal(normalizeTheme('invalid'),'auto');
+});
+test('appearance preference survives reload and handles blocked storage',()=>{
+  const m=new Map(),storage={getItem:k=>m.get(k),setItem:(k,v)=>m.set(k,v)};
+  assert.equal(readTheme(storage),'auto');assert.equal(saveTheme('night',storage),'night');
+  assert.equal(m.get(THEME_KEY),'night');assert.equal(readTheme(storage),'night');
+  assert.equal(saveTheme('invalid',storage),'auto');
+  assert.equal(readTheme(null),'auto');assert.equal(saveTheme('day',null),'day');
+});
+test('vector theme changes only paint colors and restores original day paint',()=>{
+  const style={layers:[{id:'land',type:'background',paint:{'background-color':'#eee'}},
+    {id:'water',type:'fill',paint:{'fill-color':['get','color'],'fill-opacity':.7}},
+    {id:'highway_motorway_inner',type:'line',paint:{'line-width':4,'line-color':'#abc'}},
+    {id:'city',type:'symbol',layout:{'text-field':['get','name']},paint:{'text-color':'#222'}},
+    {id:'missing',type:'line',paint:{'line-color':'#eee'}}]};
+  const before=JSON.stringify(style),set=[];
+  const gl={getLayer:id=>id!=='missing',setPaintProperty:(...args)=>set.push(args)};
+  applyVectorTheme(gl,style,'night');assert.ok(set.some(x=>x[0]==='water'&&x[2]===nightPaint(style.layers[1])['fill-color']));
+  assert.ok(set.every(x=>!['line-width','fill-opacity'].includes(x[1])&&x[0]!=='missing'));
+  set.length=0;applyVectorTheme(gl,style,'day');
+  assert.deepEqual(set.find(x=>x[0]==='water'),['water','fill-color',['get','color']]);
+  assert.deepEqual(set.find(x=>x[0]==='city'&&x[1]==='text-halo-color'),['city','text-halo-color',null]);
+  assert.equal(JSON.stringify(style),before);
 });
