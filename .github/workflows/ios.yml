@@ -1,0 +1,46 @@
+name: iPhone app
+on:
+  push:
+    paths: ['ios/**', 'js/**', 'scripts/build-engine.mjs', 'scripts/ios-golden.mjs', 'package*.json', '.github/workflows/ios.yml']
+  pull_request:
+    paths: ['ios/**', 'js/**', 'scripts/build-engine.mjs', 'scripts/ios-golden.mjs', 'package*.json', '.github/workflows/ios.yml']
+permissions:
+  contents: read
+jobs:
+  # The Swift engine on Linux: its own tests plus every recorded web-engine drive (GoldenTests).
+  swift-engine-linux:
+    runs-on: ubuntu-latest
+    container: swift:6.0-noble
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift engine tests
+        working-directory: ios/RoadlogKit
+        run: swift test
+
+  # Same tests on a Mac, plus the live JavaScriptCore cross-check (JSReferenceTests).
+  engine-on-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - name: Web engine bundle and recorded drives are current
+        run: node scripts/build-engine.mjs && node scripts/ios-golden.mjs && git diff --exit-code ios/RoadlogKit/Tests/RoadlogKitTests/Resources/
+      - name: Swift engine tests
+        working-directory: ios/RoadlogKit
+        run: swift test
+
+  app-build:
+    runs-on: macos-latest
+    needs: swift-engine-linux
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Build for iPhone Simulator (no signing)
+        working-directory: ios
+        run: xcodebuild -project Roadlog.xcodeproj -scheme Roadlog -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build | tail -n 60; exit ${PIPESTATUS[0]}
